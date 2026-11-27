@@ -96,6 +96,10 @@ export interface QuickReply {
   id: string;
   shortcut: string;
   message: string;
+  /** Foto/vídeo/arquivo do Drive que vai junto (opcional) */
+  mediaFileId?: string | null;
+  mediaName?: string | null;
+  mediaKind?: string | null;
 }
 
 export const SALE_TYPE_LABEL: Record<string, string> = {

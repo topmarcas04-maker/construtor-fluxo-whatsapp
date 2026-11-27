@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ImagePlus, Mic, Send, Trash2, Loader2, X, Package, Search, Film, Plus, FolderOpen } from "lucide-react";
+import { ImagePlus, Mic, Send, Trash2, Loader2, X, Package, Search, Film, Plus, FolderOpen, Paperclip } from "lucide-react";
 import { DrivePicker } from "@/components/drive/DrivePicker";
 import type { QuickReply } from "@/lib/types/sdr";
 
@@ -77,6 +77,8 @@ export function Composer({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [image, setImage] = useState<string | null>(null);
+  /** Foto/vídeo da resposta rápida escolhida (vai antes do texto) */
+  const [qrMedia, setQrMedia] = useState<{ id: string; name: string; kind: string | null } | null>(null);
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
@@ -132,6 +134,17 @@ export function Composer({
 
   const sendTextOrImage = async () => {
     if (sending) return;
+    if (qrMedia && !image) {
+      const ok = await send({ driveFileId: qrMedia.id });
+      if (!ok) return;
+      setQrMedia(null);
+      if (!draft.trim()) return;
+      const text = draft;
+      setDraft("");
+      const okText = await send({ text });
+      if (!okText) setDraft(text);
+      return;
+    }
     if (image) {
       const ok = await send({ media: { kind: "image", dataUrl: image, fileName: "foto.jpg" }, caption: draft.trim() || undefined });
       if (ok) {
@@ -197,8 +210,16 @@ export function Composer({
       {suggestions.length > 0 && !image && (
         <div className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
           {suggestions.map((q) => (
-            <button key={q.id} onClick={() => setDraft(q.message)} className="block w-full px-4 py-2 text-left text-sm hover:bg-slate-50">
-              <b className="text-[var(--accent)]">/{q.shortcut}</b> <span className="text-slate-600">{q.message.slice(0, 80)}</span>
+            <button
+              key={q.id}
+              onClick={() => {
+                setDraft(q.message);
+                setQrMedia(q.mediaFileId ? { id: q.mediaFileId, name: q.mediaName || "arquivo", kind: q.mediaKind || null } : null);
+              }}
+              className="block w-full px-4 py-2 text-left text-sm hover:bg-slate-50"
+            >
+              <b className="text-[var(--accent)]">/{q.shortcut}</b> {q.mediaFileId && <Paperclip size={12} className="inline text-slate-400" />}{" "}
+              <span className="text-slate-600">{(q.message || q.mediaName || "").slice(0, 80)}</span>
             </button>
           ))}
         </div>
@@ -282,6 +303,16 @@ export function Composer({
         </div>
       )}
       {micError && <p className="mb-2 text-sm text-red-600">{micError}</p>}
+      {qrMedia && !image && (
+        <div className="mb-2 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700">
+          {qrMedia.kind === "video" ? <Film size={15} /> : qrMedia.kind === "image" ? <ImagePlus size={15} /> : <Paperclip size={15} />}
+          <span className="max-w-[240px] truncate">{qrMedia.name}</span>
+          <span className="text-xs text-slate-400">vai junto</span>
+          <button onClick={() => setQrMedia(null)} className="rounded-full p-0.5 text-slate-500 hover:bg-slate-200" title="Não enviar o anexo">
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {image && (
         <div className="mb-2 inline-flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -400,7 +431,7 @@ export function Composer({
             title="Digite / para respostas rápidas"
             className="max-h-40 min-h-[44px] flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-[15px] outline-none focus:border-[var(--accent)] focus:bg-white"
           />
-          {draft.trim() || image ? (
+          {draft.trim() || image || qrMedia ? (
             <button onClick={sendTextOrImage} disabled={disabled || sending} className="btn-primary flex h-11 w-11 shrink-0 items-center justify-center rounded-full" aria-label="Enviar">
               {sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
             </button>

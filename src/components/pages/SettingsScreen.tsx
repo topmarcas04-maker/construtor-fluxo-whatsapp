@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Bot, Trash2, Plus, Check, Pencil, KeyRound, CalendarDays, AudioLines, Play, Loader2, Repeat, Clock } from "lucide-react";
+import { Bot, Trash2, Plus, Check, Pencil, KeyRound, CalendarDays, AudioLines, Play, Loader2, Repeat, Clock, Paperclip, X } from "lucide-react";
+import { DrivePicker } from "@/components/drive/DrivePicker";
 import { ActionsTab } from "@/components/settings/ActionsTab";
 import { FollowupTab } from "@/components/settings/FollowupTab";
 import { ApiTab } from "@/components/settings/ApiTab";
@@ -1171,6 +1172,9 @@ function QuickRepliesTab() {
   const [items, setItems] = useState<QuickReply[]>([]);
   const [shortcut, setShortcut] = useState("");
   const [message, setMessage] = useState("");
+  const [file, setFile] = useState<{ id: string; name: string } | null>(null);
+  const [pickDrive, setPickDrive] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => fetch("/api/sdr/quick-replies").then((r) => r.json()).then(setItems), []);
   useEffect(() => {
@@ -1180,30 +1184,55 @@ function QuickRepliesTab() {
   return (
     <div className="space-y-5 p-6">
       <p className="text-sm text-slate-600">
-        Mensagens prontas. Na conversa, digite <b>/</b> e o atalho para usar (ex.: <b>/pix</b>).
+        Mensagens prontas. Na conversa, digite <b>/</b> e o atalho para usar (ex.: <b>/pix</b>). Pode anexar uma foto ou vídeo do Drive: ele vai
+        junto com a mensagem.
       </p>
-      <div className="grid gap-3 md:grid-cols-[180px_1fr_auto]">
+      <div className="grid gap-3 md:grid-cols-[180px_1fr_auto_auto]">
         <Input placeholder="Atalho (ex.: pix)" value={shortcut} onChange={(e) => setShortcut(e.target.value)} />
-        <Input placeholder="Mensagem" value={message} onChange={(e) => setMessage(e.target.value)} />
+        <Input placeholder={file ? "Mensagem (opcional)" : "Mensagem"} value={message} onChange={(e) => setMessage(e.target.value)} />
+        <Button variant="ghost" onClick={() => setPickDrive(true)}>
+          <Paperclip size={16} /> {file ? "Trocar foto/vídeo" : "Foto/vídeo"}
+        </Button>
         <Button
           onClick={async () => {
-            if (!shortcut.trim() || !message.trim()) return;
-            await api("/api/sdr/quick-replies", "POST", { shortcut, message });
-            setShortcut("");
-            setMessage("");
-            load();
+            setError(null);
+            if (!shortcut.trim() || (!message.trim() && !file)) return;
+            try {
+              await api("/api/sdr/quick-replies", "POST", { shortcut, message, driveFileId: file?.id || null });
+              setShortcut("");
+              setMessage("");
+              setFile(null);
+              load();
+            } catch (e) {
+              setError((e as Error).message);
+            }
           }}
         >
           <Plus size={16} /> Adicionar
         </Button>
       </div>
+      {file && (
+        <p className="inline-flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-1.5 text-sm text-slate-700">
+          <Paperclip size={14} /> {file.name}
+          <button onClick={() => setFile(null)} className="text-slate-500 hover:text-red-600" title="Tirar o anexo">
+            <X size={14} />
+          </button>
+        </p>
+      )}
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <DrivePicker open={pickDrive} onClose={() => setPickDrive(false)} onPick={(f) => setFile({ id: f.id, name: f.name })} />
       <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
         {items.length === 0 && <EmptyState title="Nenhuma resposta rápida" />}
         {items.map((q) => (
           <div key={q.id} className="flex items-start justify-between gap-4 px-4 py-3">
             <div>
               <p className="font-semibold text-[var(--accent)]">/{q.shortcut}</p>
-              <p className="whitespace-pre-wrap text-sm text-slate-600">{q.message}</p>
+              {q.message && <p className="whitespace-pre-wrap text-sm text-slate-600">{q.message}</p>}
+              {q.mediaFileId && (
+                <p className="mt-1 inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                  <Paperclip size={12} /> {q.mediaKind === "video" ? "Vídeo" : q.mediaKind === "image" ? "Foto" : "Arquivo"}: {q.mediaName}
+                </p>
+              )}
             </div>
             <Button
               variant="ghost"

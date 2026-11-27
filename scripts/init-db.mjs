@@ -942,6 +942,10 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS sim_tax_rate double precision;
 ALTER TABLE funnels ADD COLUMN IF NOT EXISTS seller_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
 -- Funil por palavra-chave da 1ª mensagem (mensagem pronta dos anúncios)
 ALTER TABLE funnels ADD COLUMN IF NOT EXISTS keywords jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- Resposta rápida com foto/vídeo do Drive
+ALTER TABLE quick_replies ADD COLUMN IF NOT EXISTS media_file_id uuid;
+ALTER TABLE quick_replies ADD COLUMN IF NOT EXISTS media_name varchar(200);
+ALTER TABLE quick_replies ADD COLUMN IF NOT EXISTS media_kind varchar(10);
 ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS seller_reminder_minutes integer NOT NULL DEFAULT 30;
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS seller_notified_at timestamptz;
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS seller_reminder_sent_at timestamptz;

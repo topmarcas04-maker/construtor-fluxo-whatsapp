@@ -507,6 +507,10 @@ export const quickReplies = pgTable("quick_replies", {
   accountId: uuid("account_id").references(() => accounts.id, { onDelete: "cascade" }),
   shortcut: varchar("shortcut", { length: 60 }).notNull(),
   message: text("message").notNull(),
+  /** Foto/vídeo/arquivo do Drive enviado junto (opcional) */
+  mediaFileId: uuid("media_file_id"),
+  mediaName: varchar("media_name", { length: 200 }),
+  mediaKind: varchar("media_kind", { length: 10 }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -17,6 +17,52 @@ import { columnOfLead, funnelOfLead, type FunnelWithColumns } from "@/lib/funnel
 import { MessageMedia, mediaCaption } from "./MessageMedia";
 
 /** Mostra o *negrito* do WhatsApp como negrito no painel */
+
+type DateFilter = "todas" | "hoje" | "ontem" | "7d" | "30d" | "periodo";
+
+const DATE_FILTERS: { key: DateFilter; label: string }[] = [
+  { key: "todas", label: "Todas as datas" },
+  { key: "hoje", label: "Hoje" },
+  { key: "ontem", label: "Ontem" },
+  { key: "7d", label: "Últimos 7 dias" },
+  { key: "30d", label: "Últimos 30 dias" },
+  { key: "periodo", label: "Período" },
+];
+
+/** Início e fim (ms, fim exclusivo) do filtro de data, no horário do navegador; null = sem filtro */
+function dateRange(f: DateFilter, from: string, to: string): [number, number] | null {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const today = day(new Date());
+  const D = 86400e3;
+  const plus = (t: number, n: number) => {
+    const d = new Date(t);
+    d.setDate(d.getDate() + n);
+    return d.getTime();
+  };
+  switch (f) {
+    case "hoje":
+      return [today, plus(today, 1)];
+    case "ontem":
+      return [plus(today, -1), today];
+    case "7d":
+      return [plus(today, -6), plus(today, 1)];
+    case "30d":
+      return [plus(today, -29), plus(today, 1)];
+    case "periodo": {
+      const parse = (v: string) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+        return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null;
+      };
+      const a = parse(from);
+      const b = parse(to);
+      if (a === null && b === null) return null;
+      return [a ?? 0, b !== null ? plus(b, 1) : Date.now() + D];
+    }
+    default:
+      return null;
+  }
+}
+
 export function waFormat(text: string | null | undefined) {
   if (!text) return text;
   return text.split(/(\*[^*\n]+\*)/g).map((part, i) =>
@@ -128,6 +174,10 @@ export function ConversationsView({
   const [filter, setFilter] = useState<Filter>("todos");
   const [channelFilter, setChannelFilter] = useState<string>("todos");
   const [funnelFilter, setFunnelFilter] = useState<string>("todos");
+  // Filtro pela data de entrada do lead
+  const [dateFilter, setDateFilter] = useState<DateFilter>("todas");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   /** "todos" | "sem" (sem vendedor) | id do vendedor */
   const [sellerFilter, setSellerFilter] = useState<string>("todos");
   const channels = useMemo(
@@ -138,7 +188,14 @@ export function ConversationsView({
   const lastCountRef = useRef(0);
 
   const visible = useMemo(() => {
-    const byFunnel = funnelFilter === "todos" ? leads : leads.filter((l) => funnelOfLead(l, funnels)?.id === funnelFilter);
+    const range = dateRange(dateFilter, dateFrom, dateTo);
+    const byDate = range
+      ? leads.filter((l) => {
+          const t = new Date(l.createdAt).getTime();
+          return t >= range[0] && t < range[1];
+        })
+      : leads;
+    const byFunnel = funnelFilter === "todos" ? byDate : byDate.filter((l) => funnelOfLead(l, funnels)?.id === funnelFilter);
     const bySeller =
       !showSellerFilter || sellerFilter === "todos"
         ? byFunnel
@@ -161,7 +218,7 @@ export function ConversationsView({
       default:
         return byChannel;
     }
-  }, [leads, filter, channelFilter, funnelFilter, funnels, showSellerFilter, sellerFilter]);
+  }, [leads, filter, channelFilter, funnelFilter, funnels, showSellerFilter, sellerFilter, dateFilter, dateFrom, dateTo]);
 
   // Celular/tablet: uma tela por vez (lista → conversa) e a ficha abre por cima
   const [mobilePane, setMobilePane] = useState<"list" | "chat">("list");
@@ -408,6 +465,40 @@ export function ConversationsView({
             ))}
           </div>
         )}
+        <div className="border-b border-slate-100 px-3 py-2">
+          <div className="flex gap-1.5 overflow-x-auto">
+            {DATE_FILTERS.map((d) => (
+              <button
+                key={d.key}
+                onClick={() => setDateFilter(d.key)}
+                title="Filtra pela data em que o contato entrou"
+                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                  dateFilter === d.key ? "border-amber-500 text-amber-700" : "border-slate-200 text-slate-500 hover:border-slate-300"
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+          {dateFilter === "periodo" && (
+            <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500">
+              <span>Entrou de</span>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="min-w-0 flex-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] outline-none focus:border-[var(--accent)]"
+              />
+              <span>até</span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="min-w-0 flex-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          )}
+        </div>
         <div className="flex-1 overflow-y-auto">
           {loading ? (
             <p className="p-5 text-sm text-slate-400">Carregando...</p>
