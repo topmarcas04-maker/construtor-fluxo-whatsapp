@@ -16,6 +16,7 @@ const funnelFields = {
   isDefault: schema.funnels.isDefault,
   sort: schema.funnels.sort,
   sellerIds: schema.funnels.sellerIds,
+  keywords: schema.funnels.keywords,
 };
 
 const columnFields = {

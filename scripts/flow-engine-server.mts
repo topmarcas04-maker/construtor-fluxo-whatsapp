@@ -88,7 +88,7 @@ import {
 } from "../src/lib/products/format";
 import { ensureColumns, ensureFunnels } from "../src/lib/funnel/shared";
 import { ensureActions, type AiAction } from "../src/lib/actions/shared";
-import { normalizeStage } from "../src/lib/funnel/common";
+import { normalizeStage, funnelByKeyword } from "../src/lib/funnel/common";
 import { listChatbots, accountHasModule } from "../src/lib/chatbot/shared";
 import {
   matchOption,
@@ -858,16 +858,35 @@ async function handleIncomingMessage(accountId: string, msg: any, slot = 1) {
 
     const existingLead = await db.query.leads.findFirst({ where: eq(leads.conversationId, conversation.id) });
     if (!existingLead) {
-      // Lead novo entra no funil escolhido para este WhatsApp (se houver)
+      // Lead novo: palavra-chave da 1ª mensagem/anúncio (campanha) → funil escolhido para este WhatsApp (se houver)
       const waCfg = await numberConfig(accountId, slot);
       let funnelId: string | null = null;
-      if (waCfg.funnelId) {
+      let byKeyword: string | null = null;
+      try {
+        const ad = waAdSource(msg.message);
+        const hit = funnelByKeyword(await ensureFunnels(db, accountId), [extracted.text, ad?.title, ad?.body].filter(Boolean).join(" \n "));
+        if (hit && !hit.isDefault) {
+          funnelId = hit.id;
+          byKeyword = hit.name;
+        }
+      } catch (err) {
+        console.warn(`[Funil ${accountId.slice(0, 8)}] palavra-chave do funil falhou:`, (err as Error)?.message || err);
+      }
+      if (!funnelId && waCfg.funnelId) {
         const f = await db.query.funnels.findFirst({ where: and(eq(funnels.id, waCfg.funnelId), eq(funnels.accountId, accountId)) });
         if (f && !f.isDefault) funnelId = f.id;
       }
       await db
         .insert(leads)
-        .values({ accountId, conversationId: conversation.id, cardName: pushName || "Lead", phone, stage: "FIRST_CONTACT", funnelId })
+        .values({
+          accountId,
+          conversationId: conversation.id,
+          cardName: pushName || "Lead",
+          phone,
+          stage: "FIRST_CONTACT",
+          funnelId,
+          ...(byKeyword ? { lastAction: `Entrou no funil ${byKeyword} (palavra-chave)`.slice(0, 120), lastActionAt: new Date() } : {}),
+        })
         .onConflictDoNothing();
     } else if (phone && !existingLead.phone) {
       await db.update(leads).set({ phone }).where(eq(leads.id, existingLead.id));
@@ -2574,6 +2593,8 @@ async function moveToAgentFunnel(accountId: string, lead: { id: string; funnelId
     if (!f) return;
     const target = f.isDefault ? null : f.id;
     if ((lead.funnelId || null) === target) return;
+    // Funil principal do agente não tira o card de um funil próprio (campanha, WhatsApp, palavra-chave)
+    if (!target && lead.funnelId && list.some((x) => x.id === lead.funnelId && !x.isDefault)) return;
     await db.update(leads).set({ funnelId: target, columnId: null, updatedAt: new Date() }).where(eq(leads.id, lead.id));
     lead.funnelId = target;
   } catch (err) {

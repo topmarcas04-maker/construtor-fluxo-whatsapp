@@ -20,6 +20,30 @@ export interface Funnel {
   sort: number;
   /** Vendedores que atendem este funil (vazio = todos) */
   sellerIds: string[];
+  /** Palavras-chave da 1ª mensagem (ex.: mensagem pronta do anúncio): o lead novo já entra aqui */
+  keywords?: string[];
+}
+
+/** Limpa a lista de palavras-chave do funil (sem repetidas, até 20) */
+export function normalizeFunnelKeywords(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.map((x) => String(x).trim()).filter((x) => x && x.length <= 80))].slice(0, 20);
+}
+
+const plainText = (s: string) => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Funil cuja palavra-chave aparece no texto (a palavra-chave mais longa ganha) */
+export function funnelByKeyword<T extends { keywords?: string[] | null }>(list: T[], text: string): T | null {
+  const t = plainText(text);
+  if (!t) return null;
+  let best: { f: T; len: number } | null = null;
+  for (const f of list) {
+    for (const k of f.keywords || []) {
+      const pk = plainText(k);
+      if (pk && t.includes(pk) && (!best || pk.length > best.len)) best = { f, len: pk.length };
+    }
+  }
+  return best ? best.f : null;
 }
 
 export interface FunnelWithColumns extends Funnel {

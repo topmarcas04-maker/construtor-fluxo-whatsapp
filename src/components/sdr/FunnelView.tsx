@@ -192,6 +192,8 @@ function FunnelEditor({
 }) {
   const [name, setName] = useState(funnel?.name || "");
   const [sellerIds, setSellerIds] = useState<string[]>(funnel?.sellerIds || []);
+  const [kwText, setKwText] = useState((funnel?.keywords || []).join(", "));
+  const keywords = kwText.split(",").map((k) => k.trim()).filter(Boolean);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const save = async () => {
@@ -199,11 +201,11 @@ function FunnelEditor({
     setError(null);
     try {
       if (funnel) {
-        onSaved(await api(`/api/sdr/funnels/${funnel.id}`, "PATCH", { name, sellerIds }));
+        onSaved(await api(`/api/sdr/funnels/${funnel.id}`, "PATCH", { name, sellerIds, keywords }));
       } else {
         const list: FunnelWithColumns[] = await api("/api/sdr/funnels", "POST", { name });
         const added = list.find((f) => f.name === name.trim() && !f.isDefault && !(f.sellerIds || []).length);
-        onSaved(added && sellerIds.length ? await api(`/api/sdr/funnels/${added.id}`, "PATCH", { sellerIds }) : list);
+        onSaved(added && (sellerIds.length || keywords.length) ? await api(`/api/sdr/funnels/${added.id}`, "PATCH", { sellerIds, keywords }) : list);
       }
       onClose();
     } catch (e) {
@@ -267,6 +269,19 @@ function FunnelEditor({
               )}
             </div>
           </div>
+          <label className="block">
+            <span className="text-sm font-medium text-slate-700">Palavras-chave da 1ª mensagem (anúncios)</span>
+            <p className="text-xs text-slate-500">
+              Separe por vírgula. Ex.: a mensagem pronta do anúncio. Quando um contato novo chega com uma delas (ou o título do anúncio tem),
+              o card já entra neste funil.
+            </p>
+            <input
+              value={kwText}
+              onChange={(e) => setKwText(e.target.value)}
+              placeholder="Ex.: Bike Rider, Black Friday"
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </label>
           {!funnel && (
             <p className="text-xs text-slate-500">
               O funil novo começa com as etapas Primeiro contato, Interessado, Lead quente e Vendas. Depois você cria as colunas que quiser.

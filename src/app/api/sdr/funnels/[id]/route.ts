@@ -4,7 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { funnels, leads, productCategories, sellers } from "@/db/schema";
 import { requireUser } from "@/lib/auth/server";
-import { funnelsWithColumns } from "@/lib/funnel/shared";
+import { funnelsWithColumns, normalizeFunnelKeywords } from "@/lib/funnel/shared";
 import { canManageColumns } from "@/lib/funnel/validate";
 
 async function guard(id: string) {
@@ -18,13 +18,13 @@ async function guard(id: string) {
   return { auth, row } as const;
 }
 
-/** PATCH { name?, sellerIds? } — renomear e escolher os vendedores do funil */
+/** PATCH { name?, sellerIds?, keywords? } — renomear, escolher os vendedores e as palavras-chave do funil */
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const g = await guard(id);
   if ("error" in g) return g.error;
   const body = await req.json().catch(() => ({}));
-  const set: { name?: string; sellerIds?: string[] } = {};
+  const set: { name?: string; sellerIds?: string[]; keywords?: string[] } = {};
   if (body.name !== undefined) {
     const name = String(body.name || "").trim().slice(0, 80);
     if (!name) return NextResponse.json({ error: "Dê um nome para o funil" }, { status: 400 });
@@ -37,6 +37,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       : [];
     set.sellerIds = own.map((x) => x.id);
   }
+  if (Array.isArray(body.keywords)) set.keywords = normalizeFunnelKeywords(body.keywords);
   if (Object.keys(set).length) await db.update(funnels).set(set).where(eq(funnels.id, id));
   return NextResponse.json(await funnelsWithColumns(db, g.auth.accountId));
 }

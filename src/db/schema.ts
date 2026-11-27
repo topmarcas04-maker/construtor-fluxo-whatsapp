@@ -1190,6 +1190,8 @@ export const funnels = pgTable(
     isDefault: boolean("is_default").notNull().default(false),
     /** Vendedores que atendem os leads deste funil (vazio = todos) */
     sellerIds: jsonb("seller_ids").$type<string[]>().notNull().default([]),
+    /** Palavras-chave da 1ª mensagem (ex.: a mensagem pronta do anúncio): o lead novo já entra neste funil */
+    keywords: jsonb("keywords").$type<string[]>().notNull().default([]),
     sort: integer("sort").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
