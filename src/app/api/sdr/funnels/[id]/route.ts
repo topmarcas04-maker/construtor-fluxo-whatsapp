@@ -4,7 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { funnels, leads, productCategories, sellers } from "@/db/schema";
 import { requireUser } from "@/lib/auth/server";
-import { funnelsWithColumns, normalizeFunnelKeywords } from "@/lib/funnel/shared";
+import { funnelsWithColumns, normalizeFunnelAdRule, normalizeFunnelKeywords, type FunnelAdRule } from "@/lib/funnel/shared";
 import { canManageColumns } from "@/lib/funnel/validate";
 
 async function guard(id: string) {
@@ -18,13 +18,13 @@ async function guard(id: string) {
   return { auth, row } as const;
 }
 
-/** PATCH { name?, sellerIds?, keywords? } — renomear, escolher os vendedores e as palavras-chave do funil */
+/** PATCH { name?, sellerIds?, keywords?, adRule? } — renomear, escolher os vendedores, as palavras-chave e os anúncios do funil */
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const g = await guard(id);
   if ("error" in g) return g.error;
   const body = await req.json().catch(() => ({}));
-  const set: { name?: string; sellerIds?: string[]; keywords?: string[] } = {};
+  const set: { name?: string; sellerIds?: string[]; keywords?: string[]; adRule?: FunnelAdRule } = {};
   if (body.name !== undefined) {
     const name = String(body.name || "").trim().slice(0, 80);
     if (!name) return NextResponse.json({ error: "Dê um nome para o funil" }, { status: 400 });
@@ -38,6 +38,14 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     set.sellerIds = own.map((x) => x.id);
   }
   if (Array.isArray(body.keywords)) set.keywords = normalizeFunnelKeywords(body.keywords);
+  if (body.adRule !== undefined) {
+    set.adRule = normalizeFunnelAdRule(body.adRule);
+    // Só um funil pode ficar com "qualquer anúncio"
+    if (set.adRule.anyAd) {
+      const others = await db.query.funnels.findMany({ where: eq(funnels.accountId, g.auth.accountId) });
+      for (const o of others) if (o.id !== id && (o.adRule as FunnelAdRule | null)?.anyAd) await db.update(funnels).set({ adRule: { ...(o.adRule as FunnelAdRule), anyAd: false } }).where(eq(funnels.id, o.id));
+    }
+  }
   if (Object.keys(set).length) await db.update(funnels).set(set).where(eq(funnels.id, id));
   return NextResponse.json(await funnelsWithColumns(db, g.auth.accountId));
 }

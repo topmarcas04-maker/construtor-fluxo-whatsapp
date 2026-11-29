@@ -1196,6 +1196,8 @@ export const funnels = pgTable(
     sellerIds: jsonb("seller_ids").$type<string[]>().notNull().default([]),
     /** Palavras-chave da 1ª mensagem (ex.: a mensagem pronta do anúncio): o lead novo já entra neste funil */
     keywords: jsonb("keywords").$type<string[]>().notNull().default([]),
+    /** Anúncios: todo lead de anúncio, IDs de anúncios específicos e se move contatos antigos que voltam pelo anúncio */
+    adRule: jsonb("ad_rule").$type<{ anyAd?: boolean; adIds?: string[]; moveExisting?: boolean }>().notNull().default({}),
     sort: integer("sort").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

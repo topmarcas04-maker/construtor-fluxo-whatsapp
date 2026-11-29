@@ -88,7 +88,7 @@ import {
 } from "../src/lib/products/format";
 import { ensureColumns, ensureFunnels } from "../src/lib/funnel/shared";
 import { ensureActions, type AiAction } from "../src/lib/actions/shared";
-import { normalizeStage, funnelByKeyword } from "../src/lib/funnel/common";
+import { normalizeStage, funnelForMessage } from "../src/lib/funnel/common";
 import { listChatbots, accountHasModule } from "../src/lib/chatbot/shared";
 import {
   matchOption,
@@ -807,6 +807,21 @@ async function saveAdSource(conversationId: string, src: AdSource | null) {
   await db.update(leads).set({ adSource: src }).where(eq(leads.conversationId, conversationId)).catch(() => {});
 }
 
+/** Contato antigo que voltou por um anúncio: muda para o funil do anúncio (quando o funil pede isso) */
+async function moveExistingByAd(accountId: string, lead: { id: string; funnelId: string | null; closed?: boolean | null }, text: string, ad: AdSource | null) {
+  if (!ad || lead.closed) return;
+  try {
+    const hit = funnelForMessage(await ensureFunnels(db, accountId), text, ad);
+    if (!hit || !hit.byAd || !hit.funnel.adRule?.moveExisting || hit.funnel.id === lead.funnelId) return;
+    await db
+      .update(leads)
+      .set({ funnelId: hit.funnel.id, columnId: null, stage: "FIRST_CONTACT", lastAction: `Voltou pelo anúncio → funil ${hit.funnel.name}`.slice(0, 120), lastActionAt: new Date(), updatedAt: new Date() })
+      .where(eq(leads.id, lead.id));
+  } catch (err) {
+    console.warn(`[Funil ${accountId.slice(0, 8)}] mover lead pelo anúncio falhou:`, (err as Error)?.message || err);
+  }
+}
+
 /** Linha "Veio do anúncio" para os avisos da equipe */
 function adLine(src: any): string | null {
   if (!src) return null;
@@ -864,10 +879,10 @@ async function handleIncomingMessage(accountId: string, msg: any, slot = 1) {
       let byKeyword: string | null = null;
       try {
         const ad = waAdSource(msg.message);
-        const hit = funnelByKeyword(await ensureFunnels(db, accountId), [extracted.text, ad?.title, ad?.body].filter(Boolean).join(" \n "));
-        if (hit && !hit.isDefault) {
-          funnelId = hit.id;
-          byKeyword = hit.name;
+        const hit = funnelForMessage(await ensureFunnels(db, accountId), extracted.text || "", ad);
+        if (hit) {
+          funnelId = hit.funnel.id;
+          byKeyword = `${hit.funnel.name} (${hit.reason})`;
         }
       } catch (err) {
         console.warn(`[Funil ${accountId.slice(0, 8)}] palavra-chave do funil falhou:`, (err as Error)?.message || err);
@@ -885,11 +900,12 @@ async function handleIncomingMessage(accountId: string, msg: any, slot = 1) {
           phone,
           stage: "FIRST_CONTACT",
           funnelId,
-          ...(byKeyword ? { lastAction: `Entrou no funil ${byKeyword} (palavra-chave)`.slice(0, 120), lastActionAt: new Date() } : {}),
+          ...(byKeyword ? { lastAction: `Entrou no funil ${byKeyword}`.slice(0, 120), lastActionAt: new Date() } : {}),
         })
         .onConflictDoNothing();
-    } else if (phone && !existingLead.phone) {
-      await db.update(leads).set({ phone }).where(eq(leads.id, existingLead.id));
+    } else {
+      if (phone && !existingLead.phone) await db.update(leads).set({ phone }).where(eq(leads.id, existingLead.id));
+      await moveExistingByAd(accountId, existingLead, extracted.text || "", waAdSource(msg.message));
     }
 
     // A última mensagem da conversa foi um recontato? Então o cliente está respondendo a ele
@@ -1611,10 +1627,28 @@ async function handleMetaMessage(conn: typeof metaConnections.$inferSelect, chan
         where: and(eq(conversations.accountId, accountId), eq(conversations.phoneJid, phoneJid)),
       }));
     if (!conversation) return;
+    let metaFunnel: { id: string; label: string } | null = null;
+    if (!echo) {
+      try {
+        const hit = funnelForMessage(await ensureFunnels(db, accountId), text || "", metaAdSource(channel, ev));
+        if (hit) metaFunnel = { id: hit.funnel.id, label: `${hit.funnel.name} (${hit.reason})` };
+      } catch {}
+    }
     await db
       .insert(leads)
-      .values({ accountId, conversationId: conversation.id, cardName: conversation.leadName || "Lead", stage: "FIRST_CONTACT" })
+      .values({
+        accountId,
+        conversationId: conversation.id,
+        cardName: conversation.leadName || "Lead",
+        stage: "FIRST_CONTACT",
+        funnelId: metaFunnel?.id ?? null,
+        ...(metaFunnel ? { lastAction: `Entrou no funil ${metaFunnel.label}`.slice(0, 120), lastActionAt: new Date() } : {}),
+      })
       .onConflictDoNothing();
+  } else if (!echo && metaAdSource(channel, ev)) {
+    const ex = await db.query.leads.findFirst({ where: eq(leads.conversationId, conversation.id) });
+    if (ex) await moveExistingByAd(accountId, ex, text || "", metaAdSource(channel, ev));
+    if (!conversation.metaPageId) await db.update(conversations).set({ metaPageId: conn.pageId }).where(eq(conversations.id, conversation.id));
   } else if (!conversation.metaPageId) {
     await db.update(conversations).set({ metaPageId: conn.pageId }).where(eq(conversations.id, conversation.id));
   }

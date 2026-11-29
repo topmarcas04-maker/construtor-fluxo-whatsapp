@@ -22,6 +22,51 @@ export interface Funnel {
   sellerIds: string[];
   /** Palavras-chave da 1ª mensagem (ex.: mensagem pronta do anúncio): o lead novo já entra aqui */
   keywords?: string[];
+  /** Anúncios que mandam o lead para este funil */
+  adRule?: FunnelAdRule | null;
+}
+
+export interface FunnelAdRule {
+  /** Todo lead que chegar por qualquer anúncio (Facebook, Instagram ou WhatsApp) */
+  anyAd?: boolean;
+  /** IDs dos anúncios do Meta (Gerenciador de Anúncios) */
+  adIds?: string[];
+  /** Contato antigo que voltar por um anúncio deste funil também muda para cá */
+  moveExisting?: boolean;
+}
+
+export function normalizeFunnelAdRule(v: unknown): FunnelAdRule {
+  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const ids = Array.isArray(r.adIds) ? r.adIds : typeof r.adIds === "string" ? String(r.adIds).split(/[\s,;]+/) : [];
+  return {
+    anyAd: r.anyAd === true,
+    adIds: [...new Set(ids.map((x) => String(x).replace(/\D/g, "")).filter((x) => x.length >= 6))].slice(0, 50),
+    moveExisting: r.moveExisting === true,
+  };
+}
+
+/**
+ * Funil de uma mensagem que chegou: 1º ID do anúncio · 2º palavra-chave (mensagem, título ou texto do anúncio) · 3º "qualquer anúncio".
+ * O funil principal nunca é escolhido aqui (ele já é o padrão).
+ */
+export function funnelForMessage<T extends { isDefault: boolean; name: string; keywords?: string[] | null; adRule?: FunnelAdRule | null }>(
+  list: T[],
+  text: string,
+  ad: { adId?: string | null; title?: string | null; body?: string | null } | null
+): { funnel: T; reason: string; byAd: boolean } | null {
+  const own = list.filter((f) => !f.isDefault);
+  const adId = ad?.adId ? String(ad.adId) : "";
+  if (adId) {
+    const f = own.find((x) => (x.adRule?.adIds || []).includes(adId));
+    if (f) return { funnel: f, reason: "anúncio", byAd: true };
+  }
+  const kw = funnelByKeyword(own, [text, ad?.title, ad?.body].filter(Boolean).join(" \n "));
+  if (kw) return { funnel: kw, reason: "palavra-chave", byAd: !!ad };
+  if (ad) {
+    const f = own.find((x) => x.adRule?.anyAd);
+    if (f) return { funnel: f, reason: "anúncio", byAd: true };
+  }
+  return null;
 }
 
 /** Limpa a lista de palavras-chave do funil (sem repetidas, até 20) */
