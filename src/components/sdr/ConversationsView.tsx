@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, UserRound, Sparkles, PauseCircle, PlayCircle, MapPin, Bell, ArrowLeft, IdCard, X, Workflow, CalendarClock, KanbanSquare, PanelRightClose, PanelRightOpen, Megaphone, MailOpen, Mail } from "lucide-react";
+import { Bot, UserRound, Sparkles, PauseCircle, PlayCircle, MapPin, Bell, ArrowLeft, IdCard, X, Workflow, CalendarClock, KanbanSquare, PanelRightClose, PanelRightOpen, Megaphone, MailOpen, Mail, MessageSquare, Hourglass, Flame, SlidersHorizontal } from "lucide-react";
 import type { Lead, Message, QuickReply, Seller, Tag } from "@/lib/types/sdr";
 import {
   TAG_DOT_CLASSES,
@@ -89,7 +89,10 @@ interface Props {
   showSellerFilter?: boolean;
 }
 
-type Filter = "todos" | "naolidas" | "aguardando" | "ia" | "vendedor" | "quentes";
+type Filter = "todos" | "naolidas" | "aguardando" | "anuncio" | "ia" | "vendedor" | "quentes";
+
+/** Cor da bolinha do canal no avatar */
+const CHANNEL_DOT: Record<string, string> = { WHATSAPP: "bg-emerald-500", INSTAGRAM: "bg-pink-500", MESSENGER: "bg-blue-500" };
 
 /** Quem mandou a última mensagem (prévia da lista) */
 function previewPrefix(m: { direction: string; sender?: string | null }) {
@@ -180,6 +183,8 @@ export function ConversationsView({
   const [dateTo, setDateTo] = useState("");
   /** "todos" | "sem" (sem vendedor) | id do vendedor */
   const [sellerFilter, setSellerFilter] = useState<string>("todos");
+  /** Mais filtros (canal, vendedor) abertos */
+  const [showMore, setShowMore] = useState(false);
   const channels = useMemo(
     () => [...new Set(leads.map((l) => l.conversation.channel || "WHATSAPP"))],
     [leads]
@@ -209,6 +214,8 @@ export function ConversationsView({
         return byChannel.filter((l) => (l.unread || 0) > 0);
       case "aguardando":
         return byChannel.filter((l) => l.lastMessage?.direction === "IN");
+      case "anuncio":
+        return byChannel.filter((l) => !!l.adSource);
       case "ia":
         return byChannel.filter((l) => !l.aiPaused && !l.seller);
       case "vendedor":
@@ -379,14 +386,16 @@ export function ConversationsView({
 
   const unreadCount = leads.filter((l) => (l.unread || 0) > 0).length;
   const waitingCount = leads.filter((l) => l.lastMessage?.direction === "IN").length;
-  const FILTERS: { key: Filter; label: string }[] = [
-    { key: "todos", label: "Todos" },
-    { key: "naolidas", label: unreadCount ? `Não lidas (${unreadCount})` : "Não lidas" },
-    { key: "aguardando", label: waitingCount ? `Sem resposta (${waitingCount})` : "Sem resposta" },
-    { key: "ia", label: "IA" },
-    { key: "vendedor", label: "Com vendedor" },
-    { key: "quentes", label: "Quentes" },
+  const RAIL: { key: Filter; label: string; short: string; Icon: typeof Bot; count?: number }[] = [
+    { key: "todos", label: "Todas as conversas", short: "Todas", Icon: MessageSquare },
+    { key: "naolidas", label: "Não lidas", short: "Não lidas", Icon: Mail, count: unreadCount },
+    { key: "aguardando", label: "Sem resposta (a última mensagem é do cliente)", short: "Sem resp.", Icon: Hourglass, count: waitingCount },
+    { key: "anuncio", label: "Vieram de anúncio", short: "Anúncios", Icon: Megaphone },
+    { key: "ia", label: "IA atendendo", short: "IA", Icon: Bot },
+    { key: "vendedor", label: "Com vendedor", short: "Vendedor", Icon: UserRound },
+    { key: "quentes", label: "Leads quentes", short: "Quentes", Icon: Flame },
   ];
+  const extraActive = (channelFilter !== "todos" ? 1 : 0) + (showSellerFilter && sellerFilter !== "todos" ? 1 : 0);
 
   return (
     <div
@@ -395,110 +404,115 @@ export function ConversationsView({
       }`}
     >
       {/* Lista de conversas */}
-      <div className={`min-h-0 flex-col border-r border-slate-200 bg-white ${mobilePane === "list" ? "flex" : "hidden md:flex"}`}>
-        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 px-3 py-2.5">
-          {FILTERS.map((f) => (
+      <div className={`min-h-0 border-r border-slate-200 bg-white ${mobilePane === "list" ? "flex" : "hidden md:flex"}`}>
+        {/* Barra de ícones: atalhos com contador */}
+        <nav className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-slate-100 bg-slate-50 py-2">
+          {RAIL.map((f) => (
             <button
               key={f.key}
               onClick={() => setFilter(f.key)}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
-                filter === f.key
-                  ? "bg-[var(--accent)] text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              title={f.label}
+              className={`relative flex w-12 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[9.5px] font-semibold transition ${
+                filter === f.key ? "bg-[var(--accent)] text-white" : "text-slate-500 hover:bg-white hover:text-slate-800"
               }`}
             >
-              {f.label}
+              <f.Icon size={18} />
+              <span className="max-w-full truncate leading-tight">{f.short}</span>
+              {!!f.count && (
+                <span className={`absolute -right-0.5 -top-0.5 min-w-4 rounded-full px-1 text-[9px] font-bold leading-4 text-white ${f.key === "aguardando" ? "bg-amber-500" : "bg-emerald-500"}`}>
+                  {f.count > 999 ? "999+" : f.count}
+                </span>
+              )}
             </button>
           ))}
-        </div>
-        {showSellerFilter && sellers.length > 0 && (
-          <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
-            <UserRound size={14} className="shrink-0 text-slate-400" />
+          <button
+            onClick={() => setShowMore((v) => !v)}
+            title="Mais filtros (canal, vendedor, período)"
+            className={`relative mt-auto flex w-12 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[9.5px] font-semibold ${showMore ? "bg-slate-200 text-slate-800" : "text-slate-500 hover:bg-white"}`}
+          >
+            <SlidersHorizontal size={18} />
+            <span>Filtros</span>
+            {extraActive > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-[var(--accent)] px-1 text-[9px] font-bold leading-4 text-white">{extraActive}</span>}
+          </button>
+        </nav>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex gap-1.5 border-b border-slate-100 p-2">
+            {funnels.length > 1 && (
+              <select
+                value={funnelFilter}
+                onChange={(e) => setFunnelFilter(e.target.value)}
+                aria-label="Funil"
+                className={`min-w-0 flex-1 rounded-lg border px-2 py-1.5 text-xs font-semibold outline-none ${funnelFilter === "todos" ? "border-slate-200 text-slate-600" : "border-[var(--accent)] bg-[var(--accent)]/5 text-[var(--accent)]"}`}
+              >
+                <option value="todos">Funil: todos</option>
+                {funnels.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
-              value={sellerFilter}
-              onChange={(e) => setSellerFilter(e.target.value)}
-              className={`min-w-0 flex-1 rounded-lg border px-2 py-1 text-xs font-semibold outline-none ${
-                sellerFilter === "todos" ? "border-slate-200 text-slate-600" : "border-sky-400 bg-sky-50 text-sky-700"
-              }`}
-              aria-label="Filtrar por vendedor"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value as DateFilter)}
+              aria-label="Data de entrada"
+              title="Filtra pela data em que o contato entrou"
+              className={`w-[118px] shrink-0 rounded-lg border px-2 py-1.5 text-xs font-semibold outline-none ${dateFilter === "todas" ? "border-slate-200 text-slate-600" : "border-amber-400 bg-amber-50 text-amber-700"}`}
             >
-              <option value="todos">Todos os vendedores</option>
-              <option value="sem">Sem vendedor</option>
-              {sellers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                  {s.active ? "" : " (inativo)"}
+              {DATE_FILTERS.map((d) => (
+                <option key={d.key} value={d.key}>
+                  {d.key === "todas" ? "Data: todas" : d.label}
                 </option>
               ))}
             </select>
           </div>
-        )}
-        {funnels.length > 1 && (
-          <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 px-3 py-2">
-            {[{ id: "todos", name: "Todos os funis" }, ...funnels].map((f) => (
-              <button
-                key={f.id}
-                onClick={() => setFunnelFilter(f.id)}
-                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                  funnelFilter === f.id ? "border-violet-500 text-violet-700" : "border-slate-200 text-slate-500 hover:border-slate-300"
-                }`}
-              >
-                {f.name}
-              </button>
-            ))}
-          </div>
-        )}
-        {channels.length > 1 && (
-          <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 px-3 py-2">
-            {["todos", ...channels].map((c) => (
-              <button
-                key={c}
-                onClick={() => setChannelFilter(c)}
-                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                  channelFilter === c
-                    ? "border-[var(--accent)] text-[var(--accent)]"
-                    : "border-slate-200 text-slate-500 hover:border-slate-300"
-                }`}
-              >
-                {c === "todos" ? "Todos os canais" : CHANNEL_LABEL[c] || c}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="border-b border-slate-100 px-3 py-2">
-          <div className="flex gap-1.5 overflow-x-auto">
-            {DATE_FILTERS.map((d) => (
-              <button
-                key={d.key}
-                onClick={() => setDateFilter(d.key)}
-                title="Filtra pela data em que o contato entrou"
-                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                  dateFilter === d.key ? "border-amber-500 text-amber-700" : "border-slate-200 text-slate-500 hover:border-slate-300"
-                }`}
-              >
-                {d.label}
-              </button>
-            ))}
-          </div>
-          {dateFilter === "periodo" && (
-            <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500">
-              <span>Entrou de</span>
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="min-w-0 flex-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] outline-none focus:border-[var(--accent)]"
-              />
-              <span>até</span>
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="min-w-0 flex-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] outline-none focus:border-[var(--accent)]"
-              />
+          {(showMore || dateFilter === "periodo") && (
+            <div className="space-y-2 border-b border-slate-100 bg-slate-50/60 p-2.5">
+              {dateFilter === "periodo" && (
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <span>Entrou de</span>
+                  <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] outline-none focus:border-[var(--accent)]" />
+                  <span>até</span>
+                  <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] outline-none focus:border-[var(--accent)]" />
+                </div>
+              )}
+              {showMore && channels.length > 1 && (
+                <div className="flex flex-wrap gap-1">
+                  {["todos", ...channels].map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setChannelFilter(c)}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${channelFilter === c ? "border-[var(--accent)] bg-[var(--accent)] text-white" : "border-slate-200 bg-white text-slate-500"}`}
+                    >
+                      {c === "todos" ? "Todos os canais" : CHANNEL_LABEL[c] || c}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {showMore && showSellerFilter && sellers.length > 0 && (
+                <select
+                  value={sellerFilter}
+                  onChange={(e) => setSellerFilter(e.target.value)}
+                  className={`w-full rounded-lg border px-2 py-1 text-xs font-semibold outline-none ${sellerFilter === "todos" ? "border-slate-200 text-slate-600" : "border-sky-400 bg-sky-50 text-sky-700"}`}
+                  aria-label="Filtrar por vendedor"
+                >
+                  <option value="todos">Todos os vendedores</option>
+                  <option value="sem">Sem vendedor</option>
+                  {sellers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.active ? "" : " (inativo)"}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {showMore && extraActive > 0 && (
+                <button onClick={() => (setChannelFilter("todos"), setSellerFilter("todos"))} className="text-[11px] font-semibold text-slate-500 underline">
+                  Limpar filtros extras
+                </button>
+              )}
             </div>
           )}
-        </div>
         <div className="flex-1 overflow-y-auto">
           {loading ? (
             <p className="p-5 text-sm text-slate-400">Carregando...</p>
@@ -531,72 +545,46 @@ export function ConversationsView({
                       open();
                     }
                   }}
-                  className={`group relative flex w-full cursor-pointer gap-3 border-b border-slate-100 px-4 py-3 text-left transition ${
+                  className={`group relative flex w-full cursor-pointer items-center gap-2.5 border-b border-slate-100 px-3 py-2.5 text-left transition ${
                     active ? "bg-[var(--accent)]/8 shadow-[inset_3px_0_0_var(--accent)]" : "hover:bg-slate-50"
                   }`}
                 >
-                  <Avatar name={name} />
+                  <span className="relative shrink-0">
+                    <Avatar name={name} />
+                    <span
+                      className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white ${CHANNEL_DOT[lead.conversation.channel || "WHATSAPP"] || "bg-emerald-500"}`}
+                      title={CHANNEL_LABEL[lead.conversation.channel || "WHATSAPP"] || "WhatsApp"}
+                    />
+                  </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`truncate text-[15px] ${unread ? "font-bold" : "font-medium"} text-slate-900`}>
-                        {name}
-                      </span>
-                      <span className={`shrink-0 text-[11px] ${unread ? "font-bold text-emerald-600" : "text-slate-400"}`}>
-                        {timeLabel(lead.conversation.lastMessageAt)}
-                      </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`min-w-0 flex-1 truncate text-[14px] ${unread ? "font-bold" : "font-medium"} text-slate-900`}>{name}</span>
+                      {lead.seller ? (
+                        <span title={`Vendedor: ${lead.seller.name}`} className="shrink-0 text-sky-600">
+                          <UserRound size={12} />
+                        </span>
+                      ) : !lead.aiPaused ? (
+                        <span title={lead.agentName ? `Agente: ${lead.agentName}` : "IA atendendo"} className="shrink-0 text-violet-500">
+                          <Bot size={12} />
+                        </span>
+                      ) : null}
+                      <span className={`shrink-0 text-[11px] ${unread ? "font-bold text-emerald-600" : "text-slate-400"}`}>{timeLabel(lead.conversation.lastMessageAt)}</span>
                     </div>
-                    <div className="mt-0.5 flex items-center gap-2">
-                      <p className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-semibold text-slate-800" : "text-slate-500"}`}>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <p className={`min-w-0 flex-1 truncate text-[13px] ${unread ? "font-semibold text-slate-800" : "text-slate-500"}`}>
                         {lead.lastMessage ? `${previewPrefix(lead.lastMessage)}${lead.lastMessage.body}` : "Sem mensagens"}
                       </p>
+                      {lead.adSource && (
+                        <span className="shrink-0 text-amber-600" title={`Veio do anúncio: ${lead.adSource.title || lead.adSource.adId || ""}`}>
+                          <Megaphone size={12} />
+                        </span>
+                      )}
+                      {unanswered && !unread && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title="Sem resposta: a última mensagem é do cliente" />}
                       {unread > 0 && (
-                        <span
-                          className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-emerald-500 px-1.5 text-[11px] font-bold text-white"
-                          title={`${unread} mensagem(ns) não lida(s)`}
-                        >
+                        <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-emerald-500 px-1.5 text-[11px] font-bold text-white" title={`${unread} mensagem(ns) não lida(s)`}>
                           {unread > 99 ? "99+" : unread}
                         </span>
                       )}
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      {lead.conversation.channel && lead.conversation.channel !== "WHATSAPP" && (
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${CHANNEL_BADGE[lead.conversation.channel] || ""}`}>
-                          {CHANNEL_LABEL[lead.conversation.channel] || lead.conversation.channel}
-                        </span>
-                      )}
-                      {unanswered && !unread && (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700" title="A última mensagem é do cliente e ninguém respondeu ainda">
-                          Sem resposta
-                        </span>
-                      )}
-                      <StatusChip lead={lead} />
-                      {lead.lastAction && (
-                        <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700" title="Última ação (IA ou chatbot)">
-                          ⚡ {lead.lastAction}
-                        </span>
-                      )}
-                      {lead.adSource && (
-                        <span className="max-w-[160px] truncate rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700" title={`Veio do anúncio: ${lead.adSource.title || lead.adSource.adId || ""}`}>
-                          📣 {lead.adSource.title || "Anúncio"}
-                        </span>
-                      )}
-                      {lead.product && (
-                        <span className="max-w-[140px] truncate rounded-full bg-[var(--accent)]/10 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]" title="Produto de interesse">
-                          {lead.product.name}
-                        </span>
-                      )}
-                      {lead.city && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500">
-                          <MapPin size={11} /> {lead.city}
-                        </span>
-                      )}
-                      {lead.tags.map((tag) => (
-                        <span
-                          key={tag.id}
-                          title={tag.name}
-                          className={`h-2 w-2 rounded-full ${TAG_DOT_CLASSES[tag.color] || "bg-slate-400"}`}
-                        />
-                      ))}
                     </div>
                   </div>
                   <button
@@ -616,6 +604,7 @@ export function ConversationsView({
               );
             })
           )}
+        </div>
         </div>
       </div>
 
