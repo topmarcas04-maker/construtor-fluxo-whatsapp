@@ -123,7 +123,12 @@ export function Composer({
 
   const slashQuery = draft.startsWith("/") ? draft.slice(1).toLowerCase() : null;
   const suggestions =
-    slashQuery !== null ? quickReplies.filter((q) => q.shortcut.toLowerCase().startsWith(slashQuery)).slice(0, 6) : [];
+    slashQuery !== null
+      ? quickReplies
+          // Acha pelo começo ou por qualquer parte do atalho ("/x12" acha "BF-X12-Preta" e "Video-X12-Preta")
+          .filter((q) => q.shortcut.toLowerCase().includes(slashQuery))
+          .sort((a, b) => Number(!a.shortcut.toLowerCase().startsWith(slashQuery)) - Number(!b.shortcut.toLowerCase().startsWith(slashQuery)))
+      : [];
 
   const send = async (payload: OutgoingPayload) => {
     setSending(true);
@@ -208,7 +213,7 @@ export function Composer({
   return (
     <div className="relative">
       {suggestions.length > 0 && !image && (
-        <div className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+        <div className="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
           {suggestions.map((q) => (
             <button
               key={q.id}
