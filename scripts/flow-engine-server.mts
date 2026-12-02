@@ -15,6 +15,8 @@ import {
   downloadMediaMessage,
   DisconnectReason,
   Browsers,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   initAuthCreds,
   BufferJSON,
   proto,
@@ -405,6 +407,27 @@ function getSession(accountId: string, slot = 1): Session {
   return s;
 }
 
+// Versão do WhatsApp Web usada na conexão. A versão fixa dentro do Baileys fica velha e o
+// WhatsApp passa a recusar a conexão (fica em "Preparando a conexão..." sem gerar QR).
+// Busca a versão atual e guarda por 6 horas.
+const WA_VERSION_FALLBACK: [number, number, number] = [2, 3000, 1056491763];
+let waVersionCache: { v: [number, number, number]; at: number } | null = null;
+async function getWaVersion(): Promise<[number, number, number]> {
+  if (waVersionCache && Date.now() - waVersionCache.at < 6 * 3600e3) return waVersionCache.v;
+  let v: [number, number, number] = WA_VERSION_FALLBACK;
+  try {
+    const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(8000) } as any);
+    if (r?.version?.length === 3 && r.version[2] > v[2]) v = r.version as [number, number, number];
+  } catch {}
+  try {
+    const r = await fetchLatestBaileysVersion({ signal: AbortSignal.timeout(8000) } as any);
+    if (r?.version?.length === 3 && r.version[2] > v[2]) v = r.version as [number, number, number];
+  } catch {}
+  waVersionCache = { v, at: Date.now() };
+  console.log(`[WhatsApp] usando versão do WhatsApp Web ${v.join(".")}`);
+  return v;
+}
+
 async function startSession(accountId: string, slot = 1) {
   const s = getSession(accountId, slot);
   const tag = `${accountId.slice(0, 8)}${slot > 1 ? "#" + slot : ""}`;
@@ -438,7 +461,8 @@ async function startSession(accountId: string, slot = 1) {
   }
 
   const { state, saveCreds } = await useDbAuthState(accountId, slot);
-  const sock = makeWASocket({ auth: state, browser: Browsers.ubuntu("Chrome"), markOnlineOnConnect: false });
+  const version = await getWaVersion();
+  const sock = makeWASocket({ version, auth: state, browser: Browsers.ubuntu("Chrome"), markOnlineOnConnect: false });
   s.sock = sock;
 
   sock.ev.on("creds.update", saveCreds);
@@ -465,6 +489,9 @@ async function startSession(accountId: string, slot = 1) {
     }
     if (connection === "close") {
       const code = (lastDisconnect?.error as Boom)?.output?.statusCode;
+      console.log(`[WhatsApp ${tag}] conexão fechada (código ${code ?? "?"}): ${(lastDisconnect?.error as Error)?.message || ""}`);
+      // 405 = WhatsApp recusou a versão: busca a versão atual de novo na próxima tentativa
+      if (code === 405) waVersionCache = null;
       const wasConnected = s.state === "connected";
       s.sock = null;
       s.phone = null;
