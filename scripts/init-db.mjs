@@ -955,6 +955,43 @@ ALTER TABLE appointments ADD COLUMN IF NOT EXISTS seller_reminder_sent_at timest
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS repeat_days integer NOT NULL DEFAULT 0;
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS repeat_left integer NOT NULL DEFAULT 0;
 
+-- Financeiro: integração com o Bling (custos dos produtos)
+CREATE TABLE IF NOT EXISTS bling_connections (
+  account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  access_token text NOT NULL,
+  refresh_token text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  company_name text,
+  connected_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS fin_products (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  bling_id bigint NOT NULL,
+  name text NOT NULL,
+  sku text,
+  price double precision NOT NULL DEFAULT 0,
+  bling_cost double precision NOT NULL DEFAULT 0,
+  cost double precision NOT NULL DEFAULT 0,
+  cost_source varchar(10) NOT NULL DEFAULT 'BLING',
+  cost_updated_by text,
+  cost_updated_at timestamptz,
+  active boolean NOT NULL DEFAULT true,
+  synced_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (account_id, bling_id)
+);
+CREATE TABLE IF NOT EXISTS fin_cost_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES fin_products(id) ON DELETE CASCADE,
+  old_cost double precision,
+  new_cost double precision NOT NULL,
+  user_name text,
+  bling_status text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Migrações que rodam uma única vez
 CREATE TABLE IF NOT EXISTS app_migrations (key varchar(80) PRIMARY KEY, ran_at timestamptz NOT NULL DEFAULT now());
 DO $$ BEGIN

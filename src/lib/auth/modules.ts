@@ -17,6 +17,7 @@ export const MODULES = [
   { key: "agenda", label: "Agenda", href: "/agenda" },
   { key: "produtos", label: "Produtos", href: "/produtos" },
   { key: "simulador", label: "Simulador de cartão", href: "/simulador" },
+  { key: "financeiro", label: "Financeiro", href: "/financeiro" },
   { key: "chatbot", label: "Chatbot", href: "/chatbot" },
   { key: "disparos", label: "Disparos", href: "/disparos" },
   { key: "drive", label: "Drive", href: "/drive" },
