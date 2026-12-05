@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, Percent, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, Pencil, Percent, RefreshCw } from "lucide-react";
+import { PAY_LABEL, type PayType } from "@/lib/bling/fees";
 import { Button, Card, Badge, Modal, ErrorNote } from "@/components/ui";
 
 interface Kpis {
@@ -16,15 +17,20 @@ interface Kpis {
   withNf: number;
   withoutNf: number;
   missingCost: number;
+  fees: number;
+  expenses: number;
 }
 interface Report {
   taxRate: number;
   kpis: Kpis;
+  payments: Record<string, number>;
+  expensesByCategory: Record<string, number>;
+  machines: { id: string; name: string }[];
   prev: Kpis;
   series: { label: string; revenue: number; net: number }[];
   monthly: boolean;
   products: { name: string; qty: number; revenue: number; cost: number; missing: boolean }[];
-  sales: { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; tax: number; missing: boolean }[];
+  sales: { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; tax: number; missing: boolean; payMethod: string | null; payType: string | null; installments: number; fee: number; machineId: string | null; feeManual: boolean }[];
   lastSync: string | null;
 }
 
@@ -144,6 +150,25 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [taxEdit, setTaxEdit] = useState<string | null>(null);
   const [tab, setTab] = useState<"produtos" | "vendas">("produtos");
+  const [payEdit, setPayEdit] = useState<{ id: string; label: string; type: PayType; installments: string; machineId: string; fee: string } | null>(null);
+
+  const savePay = async () => {
+    if (!payEdit) return;
+    const res = await fetch(`/api/financeiro/sales/${payEdit.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: payEdit.type,
+        installments: Number(payEdit.installments) || 1,
+        machineId: payEdit.machineId || null,
+        feeAmount: payEdit.fee.trim() ? Number(payEdit.fee.replace(/\./g, "").replace(",", ".")) : null,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) return setError(d.error || "Erro ao salvar");
+    setPayEdit(null);
+    load(from, to);
+  };
 
   const load = useCallback(async (f: string, t: string) => {
     setLoading(true);
@@ -253,7 +278,9 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
               sub={<Delta cur={k.net} prev={p.net} />}
             />
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="mt-4 grid grid-cols-2 gap-4 xl:grid-cols-3 2xl:grid-cols-6">
+            <Kpi label="Taxas de cartão" value={brl(k.fees)} sub={<Delta cur={k.fees} prev={p.fees} invert />} />
+            <Kpi label="Outros custos" value={brl(k.expenses)} sub={<span className="text-xs text-slate-400">aluguel, combustível etc.</span>} />
             <Kpi label="Margem líquida" value={pctStr(k.margin)} sub={<span className="text-xs text-slate-400">Lucro bruto: {brl(k.gross)}</span>} />
             <Kpi label="Vendas" value={String(k.count)} sub={<Delta cur={k.count} prev={p.count} />} />
             <Kpi label="Ticket médio" value={brl(k.ticket)} sub={<Delta cur={k.ticket} prev={p.ticket} />} />
@@ -270,6 +297,26 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
               &quot;Custos dos produtos&quot;.
             </div>
           )}
+
+          <div className="mt-5 grid gap-4 lg:grid-cols-2">
+            <Card className="p-5">
+              <p className="mb-3 font-semibold text-slate-800">Formas de pagamento</p>
+              {Object.entries(data!.payments).sort((a, b) => b[1] - a[1]).map(([t, v]) => (
+                <div key={t} className="mb-2">
+                  <div className="flex justify-between text-sm"><span>{PAY_LABEL[t as PayType] || t}</span><b>{brl(v)}</b></div>
+                  <div className="mt-1 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-sky-500" style={{ width: `${k.revenue ? (v / k.revenue) * 100 : 0}%` }} /></div>
+                </div>
+              ))}
+              {!Object.keys(data!.payments).length && <p className="text-sm text-slate-400">Sem vendas no período.</p>}
+            </Card>
+            <Card className="p-5">
+              <p className="mb-3 font-semibold text-slate-800">Outros custos por categoria</p>
+              {Object.entries(data!.expensesByCategory).sort((a, b) => b[1] - a[1]).map(([c, v]) => (
+                <div key={c} className="flex justify-between border-b border-slate-50 py-1.5 text-sm"><span>{c}</span><b>{brl(v)}</b></div>
+              ))}
+              {!Object.keys(data!.expensesByCategory).length && <p className="text-sm text-slate-400">Nenhum custo lançado. Cadastre na aba &quot;Outros custos&quot;.</p>}
+            </Card>
+          </div>
 
           <Card className="mt-5 p-5">
             <p className="mb-4 font-semibold text-slate-800">{data!.monthly ? "Faturamento e lucro por mês" : "Faturamento e lucro por dia"}</p>
@@ -330,14 +377,16 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                     <th className="px-4 py-3">Data</th>
                     <th className="px-4 py-3">Venda</th>
                     <th className="px-4 py-3">Cliente</th>
+                    <th className="px-4 py-3">Pagamento</th>
                     <th className="px-4 py-3 text-right">Valor</th>
                     <th className="px-4 py-3 text-right">Custo</th>
+                    <th className="px-4 py-3 text-right">Taxa cartão</th>
                     <th className="px-4 py-3 text-right">Lucro</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data!.sales.map((s) => {
-                    const net = s.revenue - s.cost - s.tax;
+                    const net = s.revenue - s.cost - s.tax - s.fee;
                     return (
                       <tr key={s.id} className="border-t border-slate-100">
                         <td className="px-4 py-3 whitespace-nowrap">{brDate(s.date)}</td>
@@ -347,15 +396,40 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                           {s.source === "NFE" && <Badge tone="amber">NF sem pedido</Badge>} {s.missing && <Badge tone="amber">sem custo</Badge>}
                         </td>
                         <td className="px-4 py-3 text-slate-600">{s.customer || "—"}</td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {PAY_LABEL[(s.payType || "OUTRO") as PayType]}
+                          {s.payType === "CREDITO" && ` ${s.installments}x`}
+                          {s.payMethod && <span className="block text-xs text-slate-400">{s.payMethod}</span>}
+                        </td>
                         <td className="px-4 py-3 text-right">{brl(s.revenue)}</td>
                         <td className="px-4 py-3 text-right">{brl(s.cost)}</td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {brl(s.fee)}{" "}
+                          <button
+                            title="Editar pagamento e taxa"
+                            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                            onClick={() =>
+                              setPayEdit({
+                                id: s.id,
+                                label: `${s.source === "PEDIDO" ? "Pedido" : "NF"} ${s.number} · ${brl(s.revenue)}`,
+                                type: (s.payType || "OUTRO") as PayType,
+                                installments: String(s.installments || 1),
+                                machineId: s.machineId || data!.machines[0]?.id || "",
+                                fee: s.feeManual ? String(s.fee).replace(".", ",") : "",
+                              })
+                            }
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          {s.feeManual && <span className="block text-[10px] text-sky-600">editado</span>}
+                        </td>
                         <td className={`px-4 py-3 text-right font-semibold ${net >= 0 ? "text-emerald-700" : "text-red-600"}`}>{brl(net)}</td>
                       </tr>
                     );
                   })}
                   {!data!.sales.length && (
                     <tr>
-                      <td colSpan={6} className="px-4 py-10 text-center text-slate-400">Nenhuma venda neste período.</td>
+                      <td colSpan={8} className="px-4 py-10 text-center text-slate-400">Nenhuma venda neste período.</td>
                     </tr>
                   )}
                 </tbody>
@@ -363,6 +437,46 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
             )}
           </Card>
         </div>
+      )}
+
+      {payEdit && (
+        <Modal open title={`Pagamento · ${payEdit.label}`} onClose={() => setPayEdit(null)}>
+          <div className="space-y-4">
+            <label className="block text-sm font-medium text-slate-700">
+              Forma de pagamento
+              <select value={payEdit.type} onChange={(e) => setPayEdit({ ...payEdit, type: e.target.value as PayType })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2">
+                {(Object.keys(PAY_LABEL) as PayType[]).map((t) => (
+                  <option key={t} value={t}>{PAY_LABEL[t]}</option>
+                ))}
+              </select>
+            </label>
+            {(payEdit.type === "CREDITO" || payEdit.type === "DEBITO") && (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm font-medium text-slate-700">
+                  Maquininha
+                  <select value={payEdit.machineId} onChange={(e) => setPayEdit({ ...payEdit, machineId: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2">
+                    {data?.machines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  </select>
+                </label>
+                {payEdit.type === "CREDITO" && (
+                  <label className="block text-sm font-medium text-slate-700">
+                    Parcelas
+                    <input type="number" min={1} max={24} value={payEdit.installments} onChange={(e) => setPayEdit({ ...payEdit, installments: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" />
+                  </label>
+                )}
+              </div>
+            )}
+            <label className="block text-sm font-medium text-slate-700">
+              Taxa em R$ (opcional)
+              <input value={payEdit.fee} onChange={(e) => setPayEdit({ ...payEdit, fee: e.target.value.replace(/[^\d.,]/g, "") })} placeholder="Deixe vazio para calcular pela maquininha" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" />
+            </label>
+            <p className="text-xs text-slate-400">As taxas de cada maquininha são editadas em Simulador de cartão.</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setPayEdit(null)}>Cancelar</Button>
+              <Button onClick={savePay}>Salvar</Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {taxEdit !== null && (

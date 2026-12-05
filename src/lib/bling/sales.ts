@@ -6,6 +6,41 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { blingFetch } from "./client";
+import { cardFee, payTypeOf, type PayType } from "./fees";
+import { listMachines } from "@/lib/simulador/server";
+import type { CardMachine } from "@/lib/simulador/common";
+
+interface Payment {
+  method: string | null;
+  type: PayType;
+  installments: number;
+}
+
+const formCache = new Map<string, { name: string; tipo: number | null }>();
+async function paymentOf(accountId: string, parcelas: Record<string, unknown>[] | undefined): Promise<Payment> {
+  const list = parcelas || [];
+  if (!list.length) return { method: null, type: "OUTRO", installments: 1 };
+  const fid = Number((list[0].formaPagamento as { id?: number })?.id || 0);
+  let form = { name: "", tipo: null as number | null };
+  if (fid) {
+    const key = `${accountId}:${fid}`;
+    if (!formCache.has(key)) {
+      try {
+        await sleep(340);
+        const d = (await blingFetch(accountId, `/formas-pagamentos/${fid}`))?.data;
+        formCache.set(key, { name: String(d?.descricao || ""), tipo: d?.tipoPagamento != null ? Number(d.tipoPagamento) : null });
+      } catch {
+        formCache.set(key, { name: "", tipo: null });
+      }
+    }
+    form = formCache.get(key)!;
+  }
+  const obs = list.map((p) => String(p.observacoes || "")).join(" ");
+  const m = obs.match(/(\d{1,2})\s*x/i);
+  const installments = list.length > 1 ? list.length : m ? Number(m[1]) : 1;
+  const type = payTypeOf(form.tipo, `${form.name} ${obs}`);
+  return { method: form.name || null, type, installments };
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -20,14 +55,24 @@ interface Item {
 async function saveSale(
   accountId: string,
   s: { source: "PEDIDO" | "NFE"; blingId: number; number: string; date: string; customer: string | null; total: number; hasNf: boolean; nfId: number | null; status: string },
-  items: Item[]
+  items: Item[],
+  pay: Payment,
+  machine: CardMachine | null
 ) {
+  const fee = cardFee(s.total, pay.type, pay.installments, machine);
   const r = await db.execute(sql`
-    INSERT INTO fin_sales (account_id, source, bling_id, number, sale_date, customer, total, has_nf, nf_id, status, synced_at)
-    VALUES (${accountId}, ${s.source}, ${s.blingId}, ${s.number}, ${s.date}, ${s.customer}, ${s.total}, ${s.hasNf}, ${s.nfId}, ${s.status}, now())
+    INSERT INTO fin_sales (account_id, source, bling_id, number, sale_date, customer, total, has_nf, nf_id, status, synced_at,
+      payment_method, payment_type, installments, fee_machine_id, fee_amount)
+    VALUES (${accountId}, ${s.source}, ${s.blingId}, ${s.number}, ${s.date}, ${s.customer}, ${s.total}, ${s.hasNf}, ${s.nfId}, ${s.status}, now(),
+      ${pay.method}, ${pay.type}, ${pay.installments}, ${machine?.id ?? null}, ${fee})
     ON CONFLICT (account_id, source, bling_id) DO UPDATE SET number = EXCLUDED.number, sale_date = EXCLUDED.sale_date,
       customer = EXCLUDED.customer, total = EXCLUDED.total, has_nf = EXCLUDED.has_nf, nf_id = EXCLUDED.nf_id,
-      status = EXCLUDED.status, synced_at = now()
+      status = EXCLUDED.status, synced_at = now(),
+      payment_method = CASE WHEN fin_sales.fee_manual THEN fin_sales.payment_method ELSE EXCLUDED.payment_method END,
+      payment_type = CASE WHEN fin_sales.fee_manual THEN fin_sales.payment_type ELSE EXCLUDED.payment_type END,
+      installments = CASE WHEN fin_sales.fee_manual THEN fin_sales.installments ELSE EXCLUDED.installments END,
+      fee_machine_id = CASE WHEN fin_sales.fee_manual THEN fin_sales.fee_machine_id ELSE EXCLUDED.fee_machine_id END,
+      fee_amount = CASE WHEN fin_sales.fee_manual THEN fin_sales.fee_amount ELSE EXCLUDED.fee_amount END
     RETURNING id`);
   const id = (r.rows[0] as { id: string }).id;
   await db.execute(sql`DELETE FROM fin_sale_items WHERE sale_id = ${id}`);
@@ -53,6 +98,7 @@ async function listAll(accountId: string, base: string) {
 export async function syncSales(accountId: string, from: string, to: string) {
   let count = 0;
   const linkedNf = new Set<number>();
+  const machine = (await listMachines(accountId))[0] || null;
 
   // 1) Pedidos de venda (cancelados ficam de fora)
   const orders = await listAll(accountId, `/pedidos/vendas?dataInicial=${from}&dataFinal=${to}`);
@@ -93,7 +139,9 @@ export async function syncSales(accountId: string, from: string, to: string) {
         nfId,
         status: sit?.valor === 1 ? "Atendido" : "Em aberto",
       },
-      items
+      items,
+      await paymentOf(accountId, full.parcelas),
+      machine
     );
     seenOrders.push(oid);
     count++;
@@ -136,7 +184,9 @@ export async function syncSales(accountId: string, from: string, to: string) {
         nfId: nid,
         status: "NF sem pedido",
       },
-      items
+      items,
+      await paymentOf(accountId, full.parcelas),
+      machine
     );
     count++;
   }

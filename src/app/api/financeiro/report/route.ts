@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { requireFinanceAdmin } from "@/lib/bling/auth";
+import { expensesInPeriod } from "@/lib/bling/expenses";
+import { listMachines } from "@/lib/simulador/server";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const day = 86400000;
@@ -17,6 +19,12 @@ interface Row {
   has_nf: boolean;
   status: string | null;
   sale_total: number;
+  payment_method: string | null;
+  payment_type: string | null;
+  installments: number;
+  fee_amount: number;
+  fee_machine_id: string | null;
+  fee_manual: boolean;
   name: string | null;
   qty: number | null;
   total: number | null;
@@ -25,8 +33,8 @@ interface Row {
   pname: string | null;
 }
 
-function summarize(rows: Row[], taxRate: number) {
-  const sales = new Map<string, { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; missing: boolean }>();
+function summarize(rows: Row[], taxRate: number, expenses: number) {
+  const sales = new Map<string, { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; missing: boolean; payMethod: string | null; payType: string | null; installments: number; fee: number; machineId: string | null; feeManual: boolean }>();
   const products = new Map<string, { name: string; qty: number; revenue: number; cost: number; missing: boolean }>();
   // Desconto/acréscimo no total da nota: distribui proporcionalmente entre os itens
   const itemSum = new Map<string, number>();
@@ -42,7 +50,7 @@ function summarize(rows: Row[], taxRate: number) {
   for (const r of rows) {
     let s = sales.get(r.sale_id);
     if (!s) {
-      s = { id: r.sale_id, date: String(r.sale_date).slice(0, 10), source: r.source, number: r.number, customer: r.customer, hasNf: r.has_nf, status: r.status, revenue: Number(r.sale_total), cost: 0, missing: false };
+      s = { id: r.sale_id, date: String(r.sale_date).slice(0, 10), source: r.source, number: r.number, customer: r.customer, hasNf: r.has_nf, status: r.status, revenue: Number(r.sale_total), cost: 0, missing: false, payMethod: r.payment_method, payType: r.payment_type, installments: Number(r.installments || 1), fee: Number(r.fee_amount || 0), machineId: r.fee_machine_id, feeManual: Boolean(r.fee_manual) };
       sales.set(r.sale_id, s);
     }
     if (r.name == null) continue;
@@ -63,7 +71,11 @@ function summarize(rows: Row[], taxRate: number) {
   const revenue = list.reduce((a, b) => a + b.revenue, 0);
   const cost = list.reduce((a, b) => a + b.cost, 0);
   const tax = (revenue * taxRate) / 100;
+  const fees = list.reduce((a, b) => a + b.fee, 0);
+  const payments: Record<string, number> = {};
+  for (const x of list) payments[x.payType || "OUTRO"] = (payments[x.payType || "OUTRO"] || 0) + x.revenue;
   return {
+    payments,
     list,
     products: [...products.values()].sort((a, b) => b.revenue - a.revenue),
     kpis: {
@@ -71,8 +83,10 @@ function summarize(rows: Row[], taxRate: number) {
       cost,
       tax,
       gross: revenue - cost,
-      net: revenue - cost - tax,
-      margin: revenue ? ((revenue - cost - tax) / revenue) * 100 : 0,
+      fees,
+      expenses,
+      net: revenue - cost - tax - fees - expenses,
+      margin: revenue ? ((revenue - cost - tax - fees - expenses) / revenue) * 100 : 0,
       count: list.length,
       ticket: list.length ? revenue / list.length : 0,
       withNf: list.filter((s) => s.hasNf).reduce((a, b) => a + b.revenue, 0),
@@ -85,6 +99,7 @@ function summarize(rows: Row[], taxRate: number) {
 async function fetchRows(accountId: string, from: string, to: string) {
   const r = await db.execute(sql`
     SELECT s.id AS sale_id, s.sale_date, s.source, s.number, s.customer, s.has_nf, s.status, s.total AS sale_total,
+      s.payment_method, s.payment_type, s.installments, s.fee_amount, s.fee_machine_id, s.fee_manual,
       i.name, i.qty, i.total, p.cost, p.id AS pid, p.name AS pname
     FROM fin_sales s
     LEFT JOIN fin_sale_items i ON i.sale_id = s.id
@@ -115,8 +130,10 @@ export async function GET(req: NextRequest) {
   const prevTo = iso(Date.parse(from) - day);
   const prevFrom = iso(Date.parse(from) - span);
 
-  const cur = summarize(await fetchRows(auth.accountId, from, to), taxRate);
-  const prev = summarize(await fetchRows(auth.accountId, prevFrom, prevTo), taxRate);
+  const exp = await expensesInPeriod(auth.accountId, from, to);
+  const prevExp = await expensesInPeriod(auth.accountId, prevFrom, prevTo);
+  const cur = summarize(await fetchRows(auth.accountId, from, to), taxRate, exp.total);
+  const prev = summarize(await fetchRows(auth.accountId, prevFrom, prevTo), taxRate, prevExp.total);
 
   // Série diária (ou mensal se o período for longo)
   const monthly = span / day > 62;
@@ -130,7 +147,7 @@ export async function GET(req: NextRequest) {
     const e = series.get(k);
     if (e) {
       e.revenue += s.revenue;
-      e.net += s.revenue - s.cost - (s.revenue * taxRate) / 100;
+      e.net += s.revenue - s.cost - (s.revenue * taxRate) / 100 - s.fee;
     }
   }
 
@@ -138,6 +155,9 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     taxRate,
     kpis: cur.kpis,
+    payments: cur.payments,
+    expensesByCategory: exp.byCategory,
+    machines: (await listMachines(auth.accountId)).map((m) => ({ id: m.id, name: m.name })),
     prev: prev.kpis,
     series: [...series.values()],
     monthly,

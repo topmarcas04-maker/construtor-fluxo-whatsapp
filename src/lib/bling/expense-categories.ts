@@ -1,0 +1,16 @@
+export const EXPENSE_CATEGORIES = [
+  "Aluguel",
+  "Combustível",
+  "Salários",
+  "Energia",
+  "Água",
+  "Internet/Telefone",
+  "Anúncios (Meta/Google)",
+  "Frete",
+  "Comissão",
+  "Manutenção",
+  "Contador",
+  "Sistemas",
+  "Impostos fixos",
+  "Outros",
+] as const;

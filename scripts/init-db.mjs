@@ -1024,6 +1024,26 @@ CREATE TABLE IF NOT EXISTS fin_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS payment_method text;
+ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS payment_type varchar(10);
+ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS installments integer NOT NULL DEFAULT 1;
+ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS fee_machine_id uuid;
+ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS fee_amount double precision NOT NULL DEFAULT 0;
+ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS fee_manual boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS fin_expenses (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  expense_date date NOT NULL,
+  category varchar(40) NOT NULL,
+  description text,
+  amount double precision NOT NULL,
+  recurring boolean NOT NULL DEFAULT false,
+  end_date date,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fin_expenses_idx ON fin_expenses (account_id, expense_date);
+
 -- Migrações que rodam uma única vez
 CREATE TABLE IF NOT EXISTS app_migrations (key varchar(80) PRIMARY KEY, ran_at timestamptz NOT NULL DEFAULT now());
 DO $$ BEGIN
