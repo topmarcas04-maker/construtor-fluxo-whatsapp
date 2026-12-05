@@ -992,6 +992,38 @@ CREATE TABLE IF NOT EXISTS fin_cost_log (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS fin_sales (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  source varchar(10) NOT NULL,
+  bling_id bigint NOT NULL,
+  number text,
+  sale_date date NOT NULL,
+  customer text,
+  total double precision NOT NULL DEFAULT 0,
+  has_nf boolean NOT NULL DEFAULT false,
+  nf_id bigint,
+  status text,
+  synced_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (account_id, source, bling_id)
+);
+CREATE INDEX IF NOT EXISTS fin_sales_date_idx ON fin_sales (account_id, sale_date);
+CREATE TABLE IF NOT EXISTS fin_sale_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id uuid NOT NULL REFERENCES fin_sales(id) ON DELETE CASCADE,
+  bling_product_id bigint,
+  sku text,
+  name text NOT NULL,
+  qty double precision NOT NULL DEFAULT 1,
+  total double precision NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS fin_settings (
+  account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  tax_rate double precision NOT NULL DEFAULT 0,
+  updated_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Migrações que rodam uma única vez
 CREATE TABLE IF NOT EXISTS app_migrations (key varchar(80) PRIMARY KEY, ran_at timestamptz NOT NULL DEFAULT now());
 DO $$ BEGIN

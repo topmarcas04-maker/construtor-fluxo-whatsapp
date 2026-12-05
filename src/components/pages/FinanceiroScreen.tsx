@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Link2, Pencil, RefreshCw, RotateCcw } from "lucide-react";
 import { Page, PageHeader, Button, Modal, ErrorNote, EmptyState, Card, Badge } from "@/components/ui";
+import { FinanceDashboard } from "./FinanceDashboard";
 
 interface Product {
   id: string;
@@ -55,6 +56,7 @@ export function FinanceiroScreen() {
   const [value, setValue] = useState("");
   const [push, setPush] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [view, setView] = useState<"dashboard" | "custos">("dashboard");
 
   const load = useCallback(async () => {
     const res = await fetch("/api/financeiro/products");
@@ -161,7 +163,26 @@ export function FinanceiroScreen() {
         pedido (botão &quot;Gerar NF-e&quot;). Assim a venda é contada uma vez só e o lucro sai certo.
       </div>
 
-      {data.products.length === 0 ? (
+      <div className="mb-5 flex gap-1 rounded-xl bg-slate-100 p-1 w-fit">
+        {(
+          [
+            ["dashboard", "Dashboard de lucro"],
+            ["custos", `Custos dos produtos${problems ? ` (${problems} com problema)` : ""}`],
+          ] as const
+        ).map(([k, l]) => (
+          <button
+            key={k}
+            onClick={() => setView(k)}
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${view === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+
+      {view === "dashboard" ? (
+        <FinanceDashboard connected={Boolean(data.connection)} />
+      ) : data.products.length === 0 ? (
         <EmptyState title="Nenhum produto ainda" text={data.connection ? "Clique em \"Puxar custos do Bling\"." : "Conecte o Bling primeiro."} />
       ) : (
         <>
@@ -251,7 +272,7 @@ export function FinanceiroScreen() {
         </>
       )}
 
-      {data.log.length > 0 && (
+      {view === "custos" && data.log.length > 0 && (
         <div className="mt-6">
           <h2 className="mb-2 font-semibold text-slate-800">Histórico de correções</h2>
           <Card className="divide-y divide-slate-100 p-0 text-sm">

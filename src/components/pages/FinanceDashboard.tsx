@@ -1,0 +1,393 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, Percent, RefreshCw } from "lucide-react";
+import { Button, Card, Badge, Modal, ErrorNote } from "@/components/ui";
+
+interface Kpis {
+  revenue: number;
+  cost: number;
+  tax: number;
+  gross: number;
+  net: number;
+  margin: number;
+  count: number;
+  ticket: number;
+  withNf: number;
+  withoutNf: number;
+  missingCost: number;
+}
+interface Report {
+  taxRate: number;
+  kpis: Kpis;
+  prev: Kpis;
+  series: { label: string; revenue: number; net: number }[];
+  monthly: boolean;
+  products: { name: string; qty: number; revenue: number; cost: number; missing: boolean }[];
+  sales: { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; tax: number; missing: boolean }[];
+  lastSync: string | null;
+}
+
+type Preset = "hoje" | "ontem" | "7d" | "30d" | "mes" | "mesPassado" | "ano" | "custom";
+const PRESETS: [Preset, string][] = [
+  ["hoje", "Hoje"],
+  ["ontem", "Ontem"],
+  ["7d", "Últimos 7 dias"],
+  ["30d", "Últimos 30 dias"],
+  ["mes", "Este mês"],
+  ["mesPassado", "Mês passado"],
+  ["ano", "Este ano"],
+  ["custom", "Personalizado"],
+];
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+function range(p: Preset): [string, string] {
+  const now = new Date();
+  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const add = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  switch (p) {
+    case "hoje":
+      return [ymd(t), ymd(t)];
+    case "ontem":
+      return [ymd(add(t, -1)), ymd(add(t, -1))];
+    case "7d":
+      return [ymd(add(t, -6)), ymd(t)];
+    case "30d":
+      return [ymd(add(t, -29)), ymd(t)];
+    case "mesPassado":
+      return [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))];
+    case "ano":
+      return [ymd(new Date(t.getFullYear(), 0, 1)), ymd(t)];
+    default:
+      return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)];
+  }
+}
+
+const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const brDate = (s: string) => s.split("-").reverse().join("/");
+const pctStr = (n: number) => `${n.toFixed(1).replace(".", ",")}%`;
+
+function Delta({ cur, prev, invert = false }: { cur: number; prev: number; invert?: boolean }) {
+  if (!prev) return <span className="text-xs text-slate-400">sem período anterior</span>;
+  const d = ((cur - prev) / Math.abs(prev)) * 100;
+  const good = invert ? d <= 0 : d >= 0;
+  const Icon = d >= 0 ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span className={`inline-flex items-center gap-0.5 text-xs font-semibold ${good ? "text-emerald-600" : "text-red-600"}`}>
+      <Icon size={14} /> {pctStr(Math.abs(d))} <span className="font-normal text-slate-400">vs. anterior</span>
+    </span>
+  );
+}
+
+function Kpi({ label, value, sub, accent }: { label: string; value: string; sub?: React.ReactNode; accent?: string }) {
+  return (
+    <Card className="p-5">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className={`mt-2 text-[26px] font-semibold leading-tight ${accent || "text-slate-900"}`}>{value}</p>
+      <div className="mt-1.5 min-h-[18px]">{sub}</div>
+    </Card>
+  );
+}
+
+function Chart({ data, monthly }: { data: Report["series"]; monthly: boolean }) {
+  const max = Math.max(1, ...data.map((d) => Math.max(d.revenue, d.net)));
+  const min = Math.min(0, ...data.map((d) => d.net));
+  const H = 180;
+  const scale = (v: number) => (Math.abs(v) / (max - min)) * H;
+  const zero = (max / (max - min)) * H;
+  const step = Math.max(1, Math.ceil(data.length / 12));
+  return (
+    <div>
+      <div className="relative flex items-end gap-[3px]" style={{ height: H }}>
+        <div className="absolute left-0 right-0 border-t border-dashed border-slate-200" style={{ top: zero }} />
+        {data.map((d, i) => (
+          <div key={d.label} className="group relative flex h-full flex-1 items-end justify-center gap-[2px]" style={{ paddingBottom: H - zero }}>
+            <div className="w-1/2 max-w-[18px] rounded-t bg-slate-300" style={{ height: scale(d.revenue) }} />
+            <div
+              className={`w-1/2 max-w-[18px] ${d.net >= 0 ? "rounded-t bg-emerald-500" : "rounded-b bg-red-400"}`}
+              style={d.net >= 0 ? { height: scale(d.net) } : { height: scale(d.net), marginBottom: -scale(d.net) }}
+            />
+            <div className="pointer-events-none absolute -top-2 z-10 hidden -translate-y-full whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-white group-hover:block">
+              <b>{monthly ? d.label.split("-").reverse().join("/") : brDate(d.label)}</b>
+              <br />
+              Faturamento: {brl(d.revenue)}
+              <br />
+              Lucro: {brl(d.net)}
+            </div>
+            <span className="sr-only">{i}</span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex gap-[3px] text-[10px] text-slate-400">
+        {data.map((d, i) => (
+          <div key={d.label} className="flex-1 text-center">
+            {i % step === 0 ? (monthly ? d.label.slice(5, 7) + "/" + d.label.slice(2, 4) : d.label.slice(8, 10) + "/" + d.label.slice(5, 7)) : ""}
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex gap-4 text-xs text-slate-500">
+        <span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-slate-300" /> Faturamento</span>
+        <span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Lucro líquido</span>
+      </div>
+    </div>
+  );
+}
+
+export function FinanceDashboard({ connected }: { connected: boolean }) {
+  const [preset, setPreset] = useState<Preset>("mes");
+  const [[from, to], setRange] = useState<[string, string]>(range("mes"));
+  const [custom, setCustom] = useState<[string, string]>(range("mes"));
+  const [data, setData] = useState<Report | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [taxEdit, setTaxEdit] = useState<string | null>(null);
+  const [tab, setTab] = useState<"produtos" | "vendas">("produtos");
+
+  const load = useCallback(async (f: string, t: string) => {
+    setLoading(true);
+    const res = await fetch(`/api/financeiro/report?from=${f}&to=${t}`);
+    const d = await res.json();
+    setLoading(false);
+    if (!res.ok) return setError(d.error || "Erro ao carregar");
+    setData(d);
+  }, []);
+
+  useEffect(() => {
+    load(from, to);
+  }, [from, to, load]);
+
+  const choose = (p: Preset) => {
+    setPreset(p);
+    if (p !== "custom") setRange(range(p));
+  };
+
+  const sync = async () => {
+    setSyncing(true);
+    setError(null);
+    const res = await fetch("/api/financeiro/sales", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to }),
+    });
+    const d = await res.json();
+    setSyncing(false);
+    if (!res.ok) return setError(d.error || "Erro ao atualizar vendas");
+    load(from, to);
+  };
+
+  const saveTax = async () => {
+    const rate = Number((taxEdit || "0").replace(",", "."));
+    const res = await fetch("/api/financeiro/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ taxRate: rate }),
+    });
+    const d = await res.json();
+    if (!res.ok) return setError(d.error || "Erro ao salvar imposto");
+    setTaxEdit(null);
+    load(from, to);
+  };
+
+  const k = data?.kpis;
+  const p = data?.prev;
+  const topProducts = useMemo(() => (data?.products || []).slice(0, 50), [data]);
+
+  return (
+    <div>
+      {/* Filtro de período */}
+      <Card className="mb-5 p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <CalendarDays size={18} className="text-slate-400" />
+          {PRESETS.map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => choose(key)}
+              className={`rounded-full px-3.5 py-1.5 text-sm transition ${preset === key ? "bg-slate-900 text-white" : "bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"}`}
+            >
+              {label}
+            </button>
+          ))}
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setTaxEdit(String(data?.taxRate ?? 0).replace(".", ","))}>
+              <Percent size={15} /> Imposto: {pctStr(data?.taxRate ?? 0)}
+            </Button>
+            <Button onClick={sync} disabled={syncing || !connected}>
+              <RefreshCw size={15} className={syncing ? "animate-spin" : ""} /> {syncing ? "Buscando vendas..." : "Atualizar vendas do Bling"}
+            </Button>
+          </div>
+        </div>
+        {preset === "custom" && (
+          <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-3">
+            <label className="text-xs font-medium text-slate-500">
+              De
+              <input type="date" value={custom[0]} onChange={(e) => setCustom([e.target.value, custom[1]])} className="mt-1 block rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-800" />
+            </label>
+            <label className="text-xs font-medium text-slate-500">
+              Até
+              <input type="date" value={custom[1]} onChange={(e) => setCustom([custom[0], e.target.value])} className="mt-1 block rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-800" />
+            </label>
+            <Button onClick={() => custom[0] && custom[1] && custom[0] <= custom[1] && setRange(custom)}>Aplicar</Button>
+          </div>
+        )}
+        <p className="mt-3 text-xs text-slate-400">
+          Período: <b className="text-slate-600">{brDate(from)}</b> até <b className="text-slate-600">{brDate(to)}</b>
+          {data?.lastSync && <> · vendas buscadas do Bling em {new Date(data.lastSync).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</>}
+          {" · "}clique em &quot;Atualizar vendas do Bling&quot; para trazer as vendas novas deste período.
+        </p>
+      </Card>
+
+      <ErrorNote message={error} />
+
+      {k && p && (
+        <div className={loading ? "opacity-60 transition" : "transition"}>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Kpi label="Faturamento" value={brl(k.revenue)} sub={<Delta cur={k.revenue} prev={p.revenue} />} />
+            <Kpi label="Custo dos produtos" value={brl(k.cost)} sub={<Delta cur={k.cost} prev={p.cost} invert />} />
+            <Kpi label={`Impostos (${pctStr(data!.taxRate)})`} value={brl(k.tax)} sub={<span className="text-xs text-slate-400">sobre o faturamento</span>} />
+            <Kpi
+              label="Lucro líquido"
+              value={brl(k.net)}
+              accent={k.net >= 0 ? "text-emerald-600" : "text-red-600"}
+              sub={<Delta cur={k.net} prev={p.net} />}
+            />
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-4 xl:grid-cols-4">
+            <Kpi label="Margem líquida" value={pctStr(k.margin)} sub={<span className="text-xs text-slate-400">Lucro bruto: {brl(k.gross)}</span>} />
+            <Kpi label="Vendas" value={String(k.count)} sub={<Delta cur={k.count} prev={p.count} />} />
+            <Kpi label="Ticket médio" value={brl(k.ticket)} sub={<Delta cur={k.ticket} prev={p.ticket} />} />
+            <Kpi
+              label="Com NF / Sem NF"
+              value={`${brl(k.withNf)}`}
+              sub={<span className="text-xs text-slate-500">Sem NF: {brl(k.withoutNf)}</span>}
+            />
+          </div>
+
+          {k.missingCost > 0 && (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              <AlertTriangle size={16} /> {k.missingCost} venda(s) têm item sem custo cadastrado — o lucro delas está maior do que o real. Corrija na aba
+              &quot;Custos dos produtos&quot;.
+            </div>
+          )}
+
+          <Card className="mt-5 p-5">
+            <p className="mb-4 font-semibold text-slate-800">{data!.monthly ? "Faturamento e lucro por mês" : "Faturamento e lucro por dia"}</p>
+            {k.count ? <Chart data={data!.series} monthly={data!.monthly} /> : <p className="py-10 text-center text-sm text-slate-400">Nenhuma venda neste período.</p>}
+          </Card>
+
+          <div className="mt-5 flex gap-2">
+            {(["produtos", "vendas"] as const).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === t ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+                {t === "produtos" ? `Por produto (${data!.products.length})` : `Vendas (${data!.sales.length})`}
+              </button>
+            ))}
+          </div>
+
+          <Card className="mt-3 overflow-x-auto p-0">
+            {tab === "produtos" ? (
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Produto</th>
+                    <th className="px-4 py-3 text-right">Qtd</th>
+                    <th className="px-4 py-3 text-right">Faturamento</th>
+                    <th className="px-4 py-3 text-right">Custo</th>
+                    <th className="px-4 py-3 text-right">Imposto</th>
+                    <th className="px-4 py-3 text-right">Lucro</th>
+                    <th className="px-4 py-3 text-right">Margem</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {topProducts.map((pr) => {
+                    const tax = (pr.revenue * data!.taxRate) / 100;
+                    const net = pr.revenue - pr.cost - tax;
+                    return (
+                      <tr key={pr.name} className="border-t border-slate-100">
+                        <td className="px-4 py-3 font-medium text-slate-800">
+                          {pr.name} {pr.missing && <Badge tone="amber">sem custo</Badge>}
+                        </td>
+                        <td className="px-4 py-3 text-right">{pr.qty.toLocaleString("pt-BR")}</td>
+                        <td className="px-4 py-3 text-right">{brl(pr.revenue)}</td>
+                        <td className="px-4 py-3 text-right">{brl(pr.cost)}</td>
+                        <td className="px-4 py-3 text-right text-slate-500">{brl(tax)}</td>
+                        <td className={`px-4 py-3 text-right font-semibold ${net >= 0 ? "text-emerald-700" : "text-red-600"}`}>{brl(net)}</td>
+                        <td className="px-4 py-3 text-right">{pr.revenue ? pctStr((net / pr.revenue) * 100) : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                  {!topProducts.length && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-slate-400">Nenhuma venda neste período.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Data</th>
+                    <th className="px-4 py-3">Venda</th>
+                    <th className="px-4 py-3">Cliente</th>
+                    <th className="px-4 py-3 text-right">Valor</th>
+                    <th className="px-4 py-3 text-right">Custo</th>
+                    <th className="px-4 py-3 text-right">Lucro</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data!.sales.map((s) => {
+                    const net = s.revenue - s.cost - s.tax;
+                    return (
+                      <tr key={s.id} className="border-t border-slate-100">
+                        <td className="px-4 py-3 whitespace-nowrap">{brDate(s.date)}</td>
+                        <td className="px-4 py-3">
+                          <span className="font-medium text-slate-800">{s.source === "PEDIDO" ? `Pedido ${s.number}` : `NF ${s.number}`}</span>{" "}
+                          {s.hasNf ? <Badge tone="green">com NF</Badge> : <Badge tone="gray">sem NF</Badge>}{" "}
+                          {s.source === "NFE" && <Badge tone="amber">NF sem pedido</Badge>} {s.missing && <Badge tone="amber">sem custo</Badge>}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{s.customer || "—"}</td>
+                        <td className="px-4 py-3 text-right">{brl(s.revenue)}</td>
+                        <td className="px-4 py-3 text-right">{brl(s.cost)}</td>
+                        <td className={`px-4 py-3 text-right font-semibold ${net >= 0 ? "text-emerald-700" : "text-red-600"}`}>{brl(net)}</td>
+                      </tr>
+                    );
+                  })}
+                  {!data!.sales.length && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-slate-400">Nenhuma venda neste período.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {taxEdit !== null && (
+        <Modal open title="Imposto sobre o faturamento" onClose={() => setTaxEdit(null)}>
+          <div className="space-y-4">
+            <p className="text-sm text-slate-500">
+              Informe a alíquota total que você paga sobre as vendas (ex.: Simples Nacional). Ela é descontada do faturamento para calcular o lucro líquido.
+            </p>
+            <label className="block text-sm font-medium text-slate-700">
+              Alíquota (%)
+              <input
+                autoFocus
+                value={taxEdit}
+                onChange={(e) => setTaxEdit(e.target.value.replace(/[^\d.,]/g, ""))}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2"
+                placeholder="Ex.: 6,5"
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setTaxEdit(null)}>Cancelar</Button>
+              <Button onClick={saveTax}>Salvar</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

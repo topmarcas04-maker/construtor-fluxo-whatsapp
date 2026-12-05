@@ -1,0 +1,137 @@
+export const dynamic = "force-dynamic";
+import { NextRequest, NextResponse } from "next/server";
+import { sql } from "drizzle-orm";
+import { db } from "@/db/client";
+import { requireFinanceAdmin } from "@/lib/bling/auth";
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const day = 86400000;
+const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+interface Row {
+  sale_id: string;
+  sale_date: string;
+  source: string;
+  number: string | null;
+  customer: string | null;
+  has_nf: boolean;
+  status: string | null;
+  sale_total: number;
+  name: string | null;
+  qty: number | null;
+  total: number | null;
+  cost: number | null;
+  pid: string | null;
+  pname: string | null;
+}
+
+function summarize(rows: Row[], taxRate: number) {
+  const sales = new Map<string, { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; missing: boolean }>();
+  const products = new Map<string, { name: string; qty: number; revenue: number; cost: number; missing: boolean }>();
+  for (const r of rows) {
+    let s = sales.get(r.sale_id);
+    if (!s) {
+      s = { id: r.sale_id, date: String(r.sale_date).slice(0, 10), source: r.source, number: r.number, customer: r.customer, hasNf: r.has_nf, status: r.status, revenue: Number(r.sale_total), cost: 0, missing: false };
+      sales.set(r.sale_id, s);
+    }
+    if (r.name == null) continue;
+    const qty = Number(r.qty || 0);
+    const unitCost = r.pid ? Number(r.cost || 0) : 0;
+    const missing = !r.pid || !unitCost;
+    s.cost += qty * unitCost;
+    if (missing) s.missing = true;
+    const key = r.pid || `x:${r.name}`;
+    const p = products.get(key) || { name: r.pname || r.name, qty: 0, revenue: 0, cost: 0, missing: false };
+    p.qty += qty;
+    p.revenue += Number(r.total || 0);
+    p.cost += qty * unitCost;
+    if (missing) p.missing = true;
+    products.set(key, p);
+  }
+  const list = [...sales.values()];
+  const revenue = list.reduce((a, b) => a + b.revenue, 0);
+  const cost = list.reduce((a, b) => a + b.cost, 0);
+  const tax = (revenue * taxRate) / 100;
+  return {
+    list,
+    products: [...products.values()].sort((a, b) => b.revenue - a.revenue),
+    kpis: {
+      revenue,
+      cost,
+      tax,
+      gross: revenue - cost,
+      net: revenue - cost - tax,
+      margin: revenue ? ((revenue - cost - tax) / revenue) * 100 : 0,
+      count: list.length,
+      ticket: list.length ? revenue / list.length : 0,
+      withNf: list.filter((s) => s.hasNf).reduce((a, b) => a + b.revenue, 0),
+      withoutNf: list.filter((s) => !s.hasNf).reduce((a, b) => a + b.revenue, 0),
+      missingCost: list.filter((s) => s.missing).length,
+    },
+  };
+}
+
+async function fetchRows(accountId: string, from: string, to: string) {
+  const r = await db.execute(sql`
+    SELECT s.id AS sale_id, s.sale_date, s.source, s.number, s.customer, s.has_nf, s.status, s.total AS sale_total,
+      i.name, i.qty, i.total, p.cost, p.id AS pid, p.name AS pname
+    FROM fin_sales s
+    LEFT JOIN fin_sale_items i ON i.sale_id = s.id
+    LEFT JOIN LATERAL (
+      SELECT fp.id, fp.cost, fp.name FROM fin_products fp
+      WHERE fp.account_id = s.account_id AND (
+        fp.bling_id = i.bling_product_id
+        OR (coalesce(i.sku, '') <> '' AND fp.sku = i.sku)
+        OR upper(trim(fp.name)) = upper(trim(i.name)))
+      ORDER BY (fp.bling_id = i.bling_product_id) DESC NULLS LAST LIMIT 1
+    ) p ON true
+    WHERE s.account_id = ${accountId} AND s.sale_date BETWEEN ${from}::date AND ${to}::date
+    ORDER BY s.sale_date DESC`);
+  return r.rows as unknown as Row[];
+}
+
+export async function GET(req: NextRequest) {
+  const auth = await requireFinanceAdmin();
+  if (auth.error) return auth.error;
+  const from = req.nextUrl.searchParams.get("from") || "";
+  const to = req.nextUrl.searchParams.get("to") || "";
+  if (!DATE.test(from) || !DATE.test(to) || from > to) return NextResponse.json({ error: "Período inválido" }, { status: 400 });
+
+  const st = await db.execute(sql`SELECT tax_rate FROM fin_settings WHERE account_id = ${auth.accountId}`);
+  const taxRate = Number((st.rows[0] as { tax_rate?: number } | undefined)?.tax_rate || 0);
+
+  const span = Date.parse(to) - Date.parse(from) + day;
+  const prevTo = iso(Date.parse(from) - day);
+  const prevFrom = iso(Date.parse(from) - span);
+
+  const cur = summarize(await fetchRows(auth.accountId, from, to), taxRate);
+  const prev = summarize(await fetchRows(auth.accountId, prevFrom, prevTo), taxRate);
+
+  // Série diária (ou mensal se o período for longo)
+  const monthly = span / day > 62;
+  const series = new Map<string, { label: string; revenue: number; net: number }>();
+  for (let t = Date.parse(from); t <= Date.parse(to); t += day) {
+    const k = monthly ? iso(t).slice(0, 7) : iso(t);
+    if (!series.has(k)) series.set(k, { label: k, revenue: 0, net: 0 });
+  }
+  for (const s of cur.list) {
+    const k = monthly ? s.date.slice(0, 7) : s.date;
+    const e = series.get(k);
+    if (e) {
+      e.revenue += s.revenue;
+      e.net += s.revenue - s.cost - (s.revenue * taxRate) / 100;
+    }
+  }
+
+  const last = await db.execute(sql`SELECT max(synced_at) AS t FROM fin_sales WHERE account_id = ${auth.accountId}`);
+  return NextResponse.json({
+    taxRate,
+    kpis: cur.kpis,
+    prev: prev.kpis,
+    series: [...series.values()],
+    monthly,
+    products: cur.products,
+    sales: cur.list.map((s) => ({ ...s, tax: (s.revenue * taxRate) / 100 })),
+    lastSync: (last.rows[0] as { t?: string } | undefined)?.t || null,
+  });
+}
