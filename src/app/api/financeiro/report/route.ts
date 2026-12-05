@@ -28,6 +28,17 @@ interface Row {
 function summarize(rows: Row[], taxRate: number) {
   const sales = new Map<string, { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; missing: boolean }>();
   const products = new Map<string, { name: string; qty: number; revenue: number; cost: number; missing: boolean }>();
+  // Desconto/acréscimo no total da nota: distribui proporcionalmente entre os itens
+  const itemSum = new Map<string, number>();
+  const saleTotal = new Map<string, number>();
+  for (const r of rows) {
+    saleTotal.set(r.sale_id, Number(r.sale_total));
+    if (r.name != null) itemSum.set(r.sale_id, (itemSum.get(r.sale_id) || 0) + Number(r.total || 0));
+  }
+  const factor = (id: string) => {
+    const sum = itemSum.get(id) || 0;
+    return sum > 0 ? (saleTotal.get(id) || 0) / sum : 1;
+  };
   for (const r of rows) {
     let s = sales.get(r.sale_id);
     if (!s) {
@@ -43,7 +54,7 @@ function summarize(rows: Row[], taxRate: number) {
     const key = r.pid || `x:${r.name}`;
     const p = products.get(key) || { name: r.pname || r.name, qty: 0, revenue: 0, cost: 0, missing: false };
     p.qty += qty;
-    p.revenue += Number(r.total || 0);
+    p.revenue += Number(r.total || 0) * factor(r.sale_id);
     p.cost += qty * unitCost;
     if (missing) p.missing = true;
     products.set(key, p);

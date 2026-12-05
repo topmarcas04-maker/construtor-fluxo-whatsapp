@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Link2, Pencil, RefreshCw, RotateCcw } from "lucide-react";
 import { Page, PageHeader, Button, Modal, ErrorNote, EmptyState, Card, Badge } from "@/components/ui";
-import { FinanceDashboard } from "./FinanceDashboard";
+import { FinanceDashboard, PRESETS, range, type Preset } from "./FinanceDashboard";
 
 interface Product {
   id: string;
@@ -31,6 +31,7 @@ interface Data {
   connection: { company: string | null; by: string | null; updatedAt: string } | null;
   products: Product[];
   log: LogRow[];
+  sold: Record<string, { qty: number; revenue: number }> | null;
 }
 
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -57,13 +58,17 @@ export function FinanceiroScreen() {
   const [push, setPush] = useState(true);
   const [saving, setSaving] = useState(false);
   const [view, setView] = useState<"dashboard" | "custos">("dashboard");
+  const [period, setPeriod] = useState<Preset | "todos">("todos");
+  const [pRange, setPRange] = useState<[string, string] | null>(null);
+  const [pCustom, setPCustom] = useState<[string, string]>(range("mes"));
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/financeiro/products");
+    const qs = pRange ? `?from=${pRange[0]}&to=${pRange[1]}` : "";
+    const res = await fetch(`/api/financeiro/products${qs}`);
     const d = await res.json();
     if (!res.ok) return setError(d.error || "Erro ao carregar");
     setData(d);
-  }, []);
+  }, [pRange]);
 
   useEffect(() => {
     load();
@@ -107,12 +112,19 @@ export function FinanceiroScreen() {
   const list = useMemo(() => {
     const all = data?.products || [];
     return all.filter((p) => {
+      if (data?.sold && !data.sold[p.id]) return false;
       if (q && !`${p.name} ${p.sku || ""}`.toLowerCase().includes(q.toLowerCase())) return false;
       if (filter === "problemas") return Boolean(issue(p));
       if (filter === "manual") return p.costSource === "MANUAL";
       return true;
     });
   }, [data, filter, q]);
+
+  const pickPeriod = (k: Preset | "todos") => {
+    setPeriod(k);
+    if (k === "todos") setPRange(null);
+    else if (k !== "custom") setPRange(range(k));
+  };
 
   const problems = (data?.products || []).filter((p) => issue(p)).length;
   const manual = (data?.products || []).filter((p) => p.costSource === "MANUAL").length;
@@ -186,6 +198,39 @@ export function FinanceiroScreen() {
         <EmptyState title="Nenhum produto ainda" text={data.connection ? "Clique em \"Puxar custos do Bling\"." : "Conecte o Bling primeiro."} />
       ) : (
         <>
+          <Card className="mb-3 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 text-xs font-semibold uppercase text-slate-400">Vendidos no período</span>
+              {([["todos", "Todos os produtos"], ...PRESETS] as [Preset | "todos", string][]).map(([k, l]) => (
+                <button
+                  key={k}
+                  onClick={() => pickPeriod(k)}
+                  className={`rounded-full px-3 py-1 text-sm ${period === k ? "bg-slate-900 text-white" : "bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"}`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+            {period === "custom" && (
+              <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-3">
+                <label className="text-xs font-medium text-slate-500">
+                  De
+                  <input type="date" value={pCustom[0]} onChange={(e) => setPCustom([e.target.value, pCustom[1]])} className="mt-1 block rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-800" />
+                </label>
+                <label className="text-xs font-medium text-slate-500">
+                  Até
+                  <input type="date" value={pCustom[1]} onChange={(e) => setPCustom([pCustom[0], e.target.value])} className="mt-1 block rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-800" />
+                </label>
+                <Button onClick={() => pCustom[0] && pCustom[1] && pCustom[0] <= pCustom[1] && setPRange(pCustom)}>Aplicar</Button>
+              </div>
+            )}
+            {pRange && (
+              <p className="mt-2 text-xs text-slate-400">
+                Mostrando só os produtos vendidos de {pRange[0].split("-").reverse().join("/")} até {pRange[1].split("-").reverse().join("/")} (vendas
+                buscadas no Dashboard de lucro).
+              </p>
+            )}
+          </Card>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {(
               [
@@ -214,6 +259,7 @@ export function FinanceiroScreen() {
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Produto</th>
+                  {data.sold && <th className="px-4 py-3 text-right">Vendidos</th>}
                   <th className="px-4 py-3 text-right">Venda</th>
                   <th className="px-4 py-3 text-right">Custo</th>
                   <th className="px-4 py-3 text-right">Lucro</th>
@@ -244,6 +290,12 @@ export function FinanceiroScreen() {
                           )}
                         </div>
                       </td>
+                      {data.sold && (
+                        <td className="px-4 py-3 text-right">
+                          <b>{(data.sold[p.id]?.qty || 0).toLocaleString("pt-BR")}</b>
+                          <span className="block text-xs text-slate-400">{brl(data.sold[p.id]?.revenue || 0)}</span>
+                        </td>
+                      )}
                       <td className="px-4 py-3 text-right">{p.price ? brl(p.price) : "—"}</td>
                       <td className="px-4 py-3 text-right font-medium">{p.cost ? brl(p.cost) : "—"}</td>
                       <td className={`px-4 py-3 text-right ${profit < 0 ? "text-red-600" : "text-emerald-700"}`}>

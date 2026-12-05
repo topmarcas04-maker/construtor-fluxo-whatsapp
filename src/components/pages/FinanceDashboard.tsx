@@ -28,8 +28,8 @@ interface Report {
   lastSync: string | null;
 }
 
-type Preset = "hoje" | "ontem" | "7d" | "30d" | "mes" | "mesPassado" | "ano" | "custom";
-const PRESETS: [Preset, string][] = [
+export type Preset = "hoje" | "ontem" | "7d" | "30d" | "mes" | "mesPassado" | "ano" | "custom";
+export const PRESETS: [Preset, string][] = [
   ["hoje", "Hoje"],
   ["ontem", "Ontem"],
   ["7d", "Últimos 7 dias"],
@@ -42,7 +42,7 @@ const PRESETS: [Preset, string][] = [
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-function range(p: Preset): [string, string] {
+export function range(p: Preset): [string, string] {
   const now = new Date();
   const t = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const add = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
