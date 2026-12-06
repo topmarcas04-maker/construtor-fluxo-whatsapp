@@ -36,6 +36,10 @@ interface Data {
   sold: Record<string, { qty: number; revenue: number }> | null;
 }
 
+const moneyMask = (raw: string) => {
+  const n = parseInt(raw.replace(/\D/g, "").slice(0, 11) || "0", 10) / 100;
+  return n ? n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "";
+};
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dt = (s: string | null) => (s ? new Date(s).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "");
 
@@ -125,7 +129,7 @@ export function FinanceiroScreen() {
     const d = await res.json();
     setSaving(false);
     if (!res.ok) return setError(d.error || "Erro ao salvar");
-    setNotice(`Taxa de cartão de "${feeEdit.name}" salva.`);
+    setNotice(`Desconto do cartão de "${feeEdit.name}" salvo.`);
     setFeeEdit(null);
     load();
   };
@@ -287,7 +291,7 @@ export function FinanceiroScreen() {
                   {data.sold && <th className="px-4 py-3 text-right">Vendidos</th>}
                   <th className="px-4 py-3 text-right">Venda</th>
                   <th className="px-4 py-3 text-right">Custo</th>
-                  <th className="px-4 py-3 text-right">Taxa cartão</th>
+                  <th className="px-4 py-3 text-right">Desconto cartão</th>
                   <th className="px-4 py-3 text-right">Lucro</th>
                   <th className="px-4 py-3 text-right">Margem</th>
                   <th className="px-4 py-3"></th>
@@ -327,10 +331,10 @@ export function FinanceiroScreen() {
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {p.cardFee ? brl(p.cardFee) : "—"}{" "}
                         <button
-                          title="Editar taxa do cartão"
+                          title="Editar desconto do cartão (R$)"
                           onClick={() => {
                             setFeeEdit(p);
-                            setFeeValue(p.cardFee ? String(p.cardFee).replace(".", ",") : "");
+                            setFeeValue(p.cardFee ? p.cardFee.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
                           }}
                           className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                         >
@@ -383,14 +387,17 @@ export function FinanceiroScreen() {
       )}
 
       {feeEdit && (
-        <Modal open title={`Taxa do cartão · ${feeEdit.name}`} onClose={() => setFeeEdit(null)}>
+        <Modal open title={`Desconto do cartão · ${feeEdit.name}`} onClose={() => setFeeEdit(null)}>
           <div className="space-y-4">
             <p className="text-sm text-slate-500">
-              Valor da taxa da maquininha por unidade vendida. Preço de venda: <b>{feeEdit.price ? brl(feeEdit.price) : "—"}</b>
+              Quanto a maquininha desconta, em reais, a cada unidade vendida. Preço de venda: <b>{feeEdit.price ? brl(feeEdit.price) : "—"}</b>
             </p>
             <label className="block text-sm font-medium text-slate-700">
-              Taxa do cartão (R$)
-              <input autoFocus value={feeValue} onChange={(e) => setFeeValue(e.target.value.replace(/[^\d.,]/g, ""))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" placeholder="0,00" />
+              Desconto do cartão (R$)
+              <div className="mt-1 flex items-center rounded-lg border border-slate-200 px-3 focus-within:ring-2 focus-within:ring-slate-300">
+                <span className="mr-2 text-slate-400">R$</span>
+                <input autoFocus inputMode="numeric" value={feeValue} onChange={(e) => setFeeValue(moneyMask(e.target.value))} className="w-full py-2 outline-none" placeholder="0,00" />
+              </div>
             </label>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setFeeEdit(null)}>Cancelar</Button>
