@@ -70,6 +70,11 @@ export function range(p: Preset): [string, string] {
   }
 }
 
+function payGroup(t: string | null): "cartao" | "avista" | "sem" {
+  if (t === "CREDITO" || t === "DEBITO") return "cartao";
+  if (t === "PIX" || t === "DINHEIRO" || t === "BOLETO") return "avista";
+  return "sem";
+}
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const brDate = (s: string) => s.split("-").reverse().join("/");
 const pctStr = (n: number) => `${n.toFixed(1).replace(".", ",")}%`;
@@ -150,6 +155,17 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [taxEdit, setTaxEdit] = useState<string | null>(null);
   const [tab, setTab] = useState<"produtos" | "vendas">("produtos");
+  const [payFilter, setPayFilter] = useState<"todos" | "cartao" | "avista" | "sem">("todos");
+  const quickPay = async (id: string, type: PayType, installments: number) => {
+    const res = await fetch(`/api/financeiro/sales/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type, installments, machineId: data?.machines[0]?.id || null, feeAmount: null }),
+    });
+    const d = await res.json();
+    if (!res.ok) return setError(d.error || "Erro ao salvar");
+    load(from, to);
+  };
   const [payEdit, setPayEdit] = useState<{ id: string; label: string; type: PayType; installments: string; machineId: string; fee: string } | null>(null);
 
   const savePay = async () => {
@@ -371,6 +387,22 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                 </tbody>
               </table>
             ) : (
+              <>
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+                <span className="text-xs font-semibold uppercase text-slate-400">Tipo de venda</span>
+                {(
+                  [
+                    ["todos", "Todas"],
+                    ["cartao", "Cartão"],
+                    ["avista", "À vista (Pix/dinheiro)"],
+                    ["sem", "Não informado"],
+                  ] as const
+                ).map(([k, l]) => (
+                  <button key={k} onClick={() => setPayFilter(k)} className={`rounded-full px-3 py-1 text-xs ${payFilter === k ? "bg-slate-900 text-white" : "bg-slate-50 text-slate-600 ring-1 ring-slate-200"}`}>
+                    {l} ({data!.sales.filter((x) => k === "todos" || payGroup(x.payType) === k).length})
+                  </button>
+                ))}
+              </div>
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
                   <tr>
@@ -385,7 +417,7 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {data!.sales.map((s) => {
+                  {data!.sales.filter((x) => payFilter === "todos" || payGroup(x.payType) === payFilter).map((s) => {
                     const net = s.revenue - s.cost - s.tax - s.fee;
                     return (
                       <tr key={s.id} className="border-t border-slate-100">
@@ -397,9 +429,27 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                         </td>
                         <td className="px-4 py-3 text-slate-600">{s.customer || "—"}</td>
                         <td className="px-4 py-3 text-slate-600">
-                          {PAY_LABEL[(s.payType || "OUTRO") as PayType]}
-                          {s.payType === "CREDITO" && ` ${s.installments}x`}
-                          {s.payMethod && <span className="block text-xs text-slate-400">{s.payMethod}</span>}
+                          <div className="flex items-center gap-1">
+                            <select
+                              value={s.payType || "OUTRO"}
+                              onChange={(e) => quickPay(s.id, e.target.value as PayType, s.installments || 1)}
+                              className={`rounded-lg border px-2 py-1 text-xs ${payGroup(s.payType) === "sem" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white"}`}
+                            >
+                              {(Object.keys(PAY_LABEL) as PayType[]).map((t) => (
+                                <option key={t} value={t}>{t === "OUTRO" ? "Não informado" : PAY_LABEL[t]}</option>
+                              ))}
+                            </select>
+                            {s.payType === "CREDITO" && (
+                              <select
+                                value={s.installments || 1}
+                                onChange={(e) => quickPay(s.id, "CREDITO", Number(e.target.value))}
+                                className="rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-xs"
+                              >
+                                {Array.from({ length: 21 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}x</option>)}
+                              </select>
+                            )}
+                          </div>
+                          {s.payMethod && <span className="mt-0.5 block text-[11px] text-slate-400">Bling: {s.payMethod}</span>}
                         </td>
                         <td className="px-4 py-3 text-right">{brl(s.revenue)}</td>
                         <td className="px-4 py-3 text-right">{brl(s.cost)}</td>
@@ -434,6 +484,7 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                   )}
                 </tbody>
               </table>
+              </>
             )}
           </Card>
         </div>
