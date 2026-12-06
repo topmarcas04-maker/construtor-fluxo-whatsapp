@@ -1024,6 +1024,7 @@ CREATE TABLE IF NOT EXISTS fin_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE fin_products ADD COLUMN IF NOT EXISTS card_fee double precision NOT NULL DEFAULT 0;
 ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS payment_method text;
 ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS payment_type varchar(10);
 ALTER TABLE fin_sales ADD COLUMN IF NOT EXISTS installments integer NOT NULL DEFAULT 1;

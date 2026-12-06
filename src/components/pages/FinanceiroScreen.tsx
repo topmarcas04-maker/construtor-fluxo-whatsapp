@@ -5,7 +5,6 @@ import { AlertTriangle, Link2, Pencil, RefreshCw, RotateCcw } from "lucide-react
 import { Page, PageHeader, Button, Modal, ErrorNote, EmptyState, Card, Badge } from "@/components/ui";
 import { FinanceDashboard, PRESETS, range, type Preset } from "./FinanceDashboard";
 import { FinanceExpenses } from "./FinanceExpenses";
-import { FinanceCardFees } from "./FinanceCardFees";
 
 interface Product {
   id: string;
@@ -16,6 +15,7 @@ interface Product {
   blingCost: number;
   cost: number;
   costSource: "BLING" | "MANUAL";
+  cardFee: number;
   costUpdatedBy: string | null;
   costUpdatedAt: string | null;
   syncedAt: string;
@@ -59,7 +59,9 @@ export function FinanceiroScreen() {
   const [value, setValue] = useState("");
   const [push, setPush] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [view, setView] = useState<"dashboard" | "custos" | "despesas" | "taxas">("dashboard");
+  const [feeEdit, setFeeEdit] = useState<Product | null>(null);
+  const [feeValue, setFeeValue] = useState("");
+  const [view, setView] = useState<"dashboard" | "custos" | "despesas">("dashboard");
   const [period, setPeriod] = useState<Preset | "todos">("todos");
   const [pRange, setPRange] = useState<[string, string] | null>(null);
   const [pCustom, setPCustom] = useState<[string, string]>(range("mes"));
@@ -108,6 +110,23 @@ export function FinanceiroScreen() {
     if (!res.ok) return setError(d.error || "Erro ao salvar");
     setNotice(`Custo de "${edit.name}" salvo.${d.blingStatus ? " " + d.blingStatus + "." : ""}`);
     setEdit(null);
+    load();
+  };
+
+  const saveFee = async () => {
+    if (!feeEdit) return;
+    setSaving(true);
+    setError(null);
+    const res = await fetch(`/api/financeiro/products/${feeEdit.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cardFee: Number((feeValue || "0").replace(/\./g, "").replace(",", ".")) }),
+    });
+    const d = await res.json();
+    setSaving(false);
+    if (!res.ok) return setError(d.error || "Erro ao salvar");
+    setNotice(`Taxa de cartão de "${feeEdit.name}" salva.`);
+    setFeeEdit(null);
     load();
   };
 
@@ -183,7 +202,6 @@ export function FinanceiroScreen() {
             ["dashboard", "Dashboard de lucro"],
             ["custos", `Custos dos produtos${problems ? ` (${problems} com problema)` : ""}`],
             ["despesas", "Outros custos"],
-            ["taxas", "Taxas de cartão"],
           ] as const
         ).map(([k, l]) => (
           <button
@@ -200,8 +218,7 @@ export function FinanceiroScreen() {
         <FinanceDashboard connected={Boolean(data.connection)} />
       ) : view === "despesas" ? (
         <FinanceExpenses />
-      ) : view === "taxas" ? (
-        <FinanceCardFees />
+
       ) : data.products.length === 0 ? (
         <EmptyState title="Nenhum produto ainda" text={data.connection ? "Clique em \"Puxar custos do Bling\"." : "Conecte o Bling primeiro."} />
       ) : (
@@ -270,6 +287,7 @@ export function FinanceiroScreen() {
                   {data.sold && <th className="px-4 py-3 text-right">Vendidos</th>}
                   <th className="px-4 py-3 text-right">Venda</th>
                   <th className="px-4 py-3 text-right">Custo</th>
+                  <th className="px-4 py-3 text-right">Taxa cartão</th>
                   <th className="px-4 py-3 text-right">Lucro</th>
                   <th className="px-4 py-3 text-right">Margem</th>
                   <th className="px-4 py-3"></th>
@@ -278,7 +296,7 @@ export function FinanceiroScreen() {
               <tbody>
                 {list.map((p) => {
                   const prob = issue(p);
-                  const profit = p.price - p.cost;
+                  const profit = p.price - p.cost - (p.cardFee || 0);
                   return (
                     <tr key={p.id} className="border-t border-slate-100">
                       <td className="px-4 py-3">
@@ -306,6 +324,19 @@ export function FinanceiroScreen() {
                       )}
                       <td className="px-4 py-3 text-right">{p.price ? brl(p.price) : "—"}</td>
                       <td className="px-4 py-3 text-right font-medium">{p.cost ? brl(p.cost) : "—"}</td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {p.cardFee ? brl(p.cardFee) : "—"}{" "}
+                        <button
+                          title="Editar taxa do cartão"
+                          onClick={() => {
+                            setFeeEdit(p);
+                            setFeeValue(p.cardFee ? String(p.cardFee).replace(".", ",") : "");
+                          }}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      </td>
                       <td className={`px-4 py-3 text-right ${profit < 0 ? "text-red-600" : "text-emerald-700"}`}>
                         {p.price && p.cost ? brl(profit) : "—"}
                       </td>
@@ -349,6 +380,24 @@ export function FinanceiroScreen() {
             ))}
           </Card>
         </div>
+      )}
+
+      {feeEdit && (
+        <Modal open title={`Taxa do cartão · ${feeEdit.name}`} onClose={() => setFeeEdit(null)}>
+          <div className="space-y-4">
+            <p className="text-sm text-slate-500">
+              Valor da taxa da maquininha por unidade vendida. Preço de venda: <b>{feeEdit.price ? brl(feeEdit.price) : "—"}</b>
+            </p>
+            <label className="block text-sm font-medium text-slate-700">
+              Taxa do cartão (R$)
+              <input autoFocus value={feeValue} onChange={(e) => setFeeValue(e.target.value.replace(/[^\d.,]/g, ""))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" placeholder="0,00" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setFeeEdit(null)}>Cancelar</Button>
+              <Button onClick={saveFee} disabled={saving}>{saving ? "Salvando..." : "Salvar"}</Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {edit && (

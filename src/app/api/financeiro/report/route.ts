@@ -29,13 +29,14 @@ interface Row {
   qty: number | null;
   total: number | null;
   cost: number | null;
+  card_fee: number | null;
   pid: string | null;
   pname: string | null;
 }
 
 function summarize(rows: Row[], taxRate: number, expenses: number) {
-  const sales = new Map<string, { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; missing: boolean; payMethod: string | null; payType: string | null; installments: number; fee: number; machineId: string | null; feeManual: boolean }>();
-  const products = new Map<string, { name: string; qty: number; revenue: number; cost: number; missing: boolean }>();
+  const sales = new Map<string, { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; missing: boolean; payMethod: string | null; payType: string | null; installments: number; fee: number; machineId: string | null; feeManual: boolean; prodFee: number }>();
+  const products = new Map<string, { name: string; qty: number; revenue: number; cost: number; fee: number; missing: boolean }>();
   // Desconto/acréscimo no total da nota: distribui proporcionalmente entre os itens
   const itemSum = new Map<string, number>();
   const saleTotal = new Map<string, number>();
@@ -50,7 +51,7 @@ function summarize(rows: Row[], taxRate: number, expenses: number) {
   for (const r of rows) {
     let s = sales.get(r.sale_id);
     if (!s) {
-      s = { id: r.sale_id, date: String(r.sale_date).slice(0, 10), source: r.source, number: r.number, customer: r.customer, hasNf: r.has_nf, status: r.status, revenue: Number(r.sale_total), cost: 0, missing: false, payMethod: r.payment_method, payType: r.payment_type, installments: Number(r.installments || 1), fee: Number(r.fee_amount || 0), machineId: r.fee_machine_id, feeManual: Boolean(r.fee_manual) };
+      s = { id: r.sale_id, date: String(r.sale_date).slice(0, 10), source: r.source, number: r.number, customer: r.customer, hasNf: r.has_nf, status: r.status, revenue: Number(r.sale_total), cost: 0, missing: false, payMethod: r.payment_method, payType: r.payment_type, installments: Number(r.installments || 1), fee: Number(r.fee_amount || 0), machineId: r.fee_machine_id, feeManual: Boolean(r.fee_manual), prodFee: 0 };
       sales.set(r.sale_id, s);
     }
     if (r.name == null) continue;
@@ -58,16 +59,20 @@ function summarize(rows: Row[], taxRate: number, expenses: number) {
     const unitCost = r.pid ? Number(r.cost || 0) : 0;
     const missing = !r.pid || !unitCost;
     s.cost += qty * unitCost;
+    s.prodFee += qty * Number(r.card_fee || 0);
     if (missing) s.missing = true;
     const key = r.pid || `x:${r.name}`;
-    const p = products.get(key) || { name: r.pname || r.name, qty: 0, revenue: 0, cost: 0, missing: false };
+    const p = products.get(key) || { name: r.pname || r.name, qty: 0, revenue: 0, cost: 0, fee: 0, missing: false };
     p.qty += qty;
     p.revenue += Number(r.total || 0) * factor(r.sale_id);
     p.cost += qty * unitCost;
+    p.fee += qty * Number(r.card_fee || 0);
     if (missing) p.missing = true;
     products.set(key, p);
   }
   const list = [...sales.values()];
+  // Taxa do cartão: editada na venda > cadastrada no produto > calculada pela maquininha
+  for (const x of list) if (!x.feeManual && x.prodFee > 0) x.fee = x.prodFee;
   const revenue = list.reduce((a, b) => a + b.revenue, 0);
   const cost = list.reduce((a, b) => a + b.cost, 0);
   const tax = (revenue * taxRate) / 100;
@@ -100,11 +105,11 @@ async function fetchRows(accountId: string, from: string, to: string) {
   const r = await db.execute(sql`
     SELECT s.id AS sale_id, s.sale_date, s.source, s.number, s.customer, s.has_nf, s.status, s.total AS sale_total,
       s.payment_method, s.payment_type, s.installments, s.fee_amount, s.fee_machine_id, s.fee_manual,
-      i.name, i.qty, i.total, p.cost, p.id AS pid, p.name AS pname
+      i.name, i.qty, i.total, p.cost, p.card_fee, p.id AS pid, p.name AS pname
     FROM fin_sales s
     LEFT JOIN fin_sale_items i ON i.sale_id = s.id
     LEFT JOIN LATERAL (
-      SELECT fp.id, fp.cost, fp.name FROM fin_products fp
+      SELECT fp.id, fp.cost, fp.card_fee, fp.name FROM fin_products fp
       WHERE fp.account_id = s.account_id AND (
         fp.bling_id = i.bling_product_id
         OR (coalesce(i.sku, '') <> '' AND fp.sku = i.sku)

@@ -11,6 +11,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (auth.error) return auth.error;
   const { id } = await params;
   const body = await req.json().catch(() => ({}));
+  if (body.cardFee !== undefined && body.cost === undefined && !body.reset) {
+    const fee = Number(body.cardFee);
+    if (!Number.isFinite(fee) || fee < 0 || fee > 1_000_000) return NextResponse.json({ error: "Taxa inválida" }, { status: 400 });
+    const r = await db.execute(sql`UPDATE fin_products SET card_fee = ${fee}, cost_updated_by = ${auth.user.name}, cost_updated_at = now()
+      WHERE id = ${id} AND account_id = ${auth.accountId} RETURNING id`);
+    if (!r.rows.length) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
+    return NextResponse.json({ ok: true });
+  }
   const reset = body.reset === true;
   const cost = Number(body.cost);
   if (!reset && (!Number.isFinite(cost) || cost < 0 || cost > 10_000_000)) {

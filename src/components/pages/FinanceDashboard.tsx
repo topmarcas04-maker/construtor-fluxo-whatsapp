@@ -29,7 +29,7 @@ interface Report {
   prev: Kpis;
   series: { label: string; revenue: number; net: number }[];
   monthly: boolean;
-  products: { name: string; qty: number; revenue: number; cost: number; missing: boolean }[];
+  products: { name: string; qty: number; revenue: number; cost: number; fee: number; missing: boolean }[];
   sales: { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; tax: number; missing: boolean; payMethod: string | null; payType: string | null; installments: number; fee: number; machineId: string | null; feeManual: boolean }[];
   lastSync: string | null;
 }
@@ -348,7 +348,7 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                 <tbody>
                   {topProducts.map((pr) => {
                     const tax = (pr.revenue * data!.taxRate) / 100;
-                    const net = pr.revenue - pr.cost - tax;
+                    const net = pr.revenue - pr.cost - tax - pr.fee;
                     return (
                       <tr key={pr.name} className="border-t border-slate-100">
                         <td className="px-4 py-3 font-medium text-slate-800">

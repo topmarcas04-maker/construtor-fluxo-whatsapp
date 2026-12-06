@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   if (auth.error) return auth.error;
   const conn = await getConnection(auth.accountId);
   const rows = await db.execute(sql`
-    SELECT id, bling_id::text AS "blingId", name, sku, price, bling_cost AS "blingCost", cost, cost_source AS "costSource",
+    SELECT id, bling_id::text AS "blingId", name, sku, price, bling_cost AS "blingCost", cost, cost_source AS "costSource", card_fee AS "cardFee",
       cost_updated_by AS "costUpdatedBy", cost_updated_at AS "costUpdatedAt", synced_at AS "syncedAt"
     FROM fin_products WHERE account_id = ${auth.accountId} AND active ORDER BY name`);
   const from = req.nextUrl.searchParams.get("from");
