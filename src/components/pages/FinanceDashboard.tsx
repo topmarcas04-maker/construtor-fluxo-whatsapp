@@ -30,7 +30,7 @@ interface Report {
   series: { label: string; revenue: number; net: number }[];
   monthly: boolean;
   products: { name: string; qty: number; revenue: number; cost: number; fee: number; missing: boolean }[];
-  sales: { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; tax: number; missing: boolean; payMethod: string | null; payType: string | null; installments: number; fee: number; machineId: string | null; feeManual: boolean }[];
+  sales: { id: string; date: string; source: string; number: string | null; customer: string | null; hasNf: boolean; status: string | null; revenue: number; cost: number; tax: number; missing: boolean; payMethod: string | null; payType: string | null; installments: number; fee: number; machineId: string | null; feeManual: boolean; parts: { type: string; amount: number; installments: number }[] }[];
   lastSync: string | null;
 }
 
@@ -155,6 +155,25 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [taxEdit, setTaxEdit] = useState<string | null>(null);
   const [tab, setTab] = useState<"produtos" | "vendas">("produtos");
+  const [split, setSplit] = useState<{ id: string; label: string; total: number; parts: { type: PayType; amount: string; installments: string }[] } | null>(null);
+  const money = (n: number) => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const mask = (raw: string) => {
+    const n = parseInt(raw.replace(/\D/g, "").slice(0, 11) || "0", 10) / 100;
+    return n ? money(n) : "";
+  };
+  const num = (v: string) => Number((v || "0").replace(/\./g, "").replace(",", ".")) || 0;
+  const saveSplit = async () => {
+    if (!split) return;
+    const res = await fetch(`/api/financeiro/sales/${split.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ parts: split.parts.map((p) => ({ type: p.type, amount: num(p.amount), installments: Number(p.installments) || 1 })), feeAmount: null }),
+    });
+    const d = await res.json();
+    if (!res.ok) return setError(d.error || "Erro ao salvar");
+    setSplit(null);
+    load(from, to);
+  };
   const [payFilter, setPayFilter] = useState<"todos" | "cartao" | "avista" | "sem">("todos");
   const quickPay = async (id: string, type: PayType, installments: number) => {
     const res = await fetch(`/api/financeiro/sales/${id}`, {
@@ -174,6 +193,11 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        // venda com pagamento dividido: mantém a divisão e só ajusta a taxa
+        parts: (() => {
+          const sale = data?.sales.find((x) => x.id === payEdit.id);
+          return sale && sale.parts.length > 1 ? sale.parts : undefined;
+        })(),
         type: payEdit.type,
         installments: Number(payEdit.installments) || 1,
         machineId: payEdit.machineId || null,
@@ -429,6 +453,16 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                         </td>
                         <td className="px-4 py-3 text-slate-600">{s.customer || "—"}</td>
                         <td className="px-4 py-3 text-slate-600">
+                          {s.parts.length > 1 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {s.parts.map((pt, i) => (
+                                <Badge key={i} tone={pt.type === "CREDITO" || pt.type === "DEBITO" ? "blue" : "green"}>
+                                  {PAY_LABEL[pt.type as PayType]}
+                                  {pt.type === "CREDITO" ? ` ${pt.installments}x` : ""} · {brl(Number(pt.amount))}
+                                </Badge>
+                              ))}
+                            </div>
+                          ) : (
                           <div className="flex items-center gap-1">
                             <select
                               value={s.payType || "OUTRO"}
@@ -449,7 +483,27 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
                               </select>
                             )}
                           </div>
+                          )}
                           {s.payMethod && <span className="mt-0.5 block text-[11px] text-slate-400">Bling: {s.payMethod}</span>}
+                          <button
+                            className="mt-1 text-[11px] font-medium text-sky-600 hover:underline"
+                            onClick={() =>
+                              setSplit({
+                                id: s.id,
+                                label: `${s.source === "PEDIDO" ? "Pedido" : "NF"} ${s.number}`,
+                                total: s.revenue,
+                                parts: (s.parts.length > 1
+                                  ? s.parts
+                                  : [
+                                      { type: "PIX", amount: 0, installments: 1 },
+                                      { type: "CREDITO", amount: s.revenue, installments: s.installments || 1 },
+                                    ]
+                                ).map((p) => ({ type: p.type as PayType, amount: p.amount ? money(Number(p.amount)) : "", installments: String(p.installments || 1) })),
+                              })
+                            }
+                          >
+                            {s.parts.length > 1 ? "Editar divisão" : "+ Dividir pagamento"}
+                          </button>
                         </td>
                         <td className="px-4 py-3 text-right">{brl(s.revenue)}</td>
                         <td className="px-4 py-3 text-right">{brl(s.cost)}</td>
@@ -489,6 +543,78 @@ export function FinanceDashboard({ connected }: { connected: boolean }) {
           </Card>
         </div>
       )}
+
+      {split && (() => {
+        const sum = split.parts.reduce((a, p) => a + num(p.amount), 0);
+        const rest = Math.round((split.total - sum) * 100) / 100;
+        return (
+          <Modal open title={`Dividir pagamento · ${split.label}`} onClose={() => setSplit(null)}>
+            <div className="space-y-3">
+              <p className="text-sm text-slate-500">Valor da venda: <b>{brl(split.total)}</b></p>
+              {split.parts.map((p, i) => (
+                <div key={i} className="grid grid-cols-[1fr_130px_80px_32px] items-end gap-2">
+                  <label className="text-xs text-slate-500">
+                    Forma
+                    <select
+                      value={p.type}
+                      onChange={(e) => setSplit({ ...split, parts: split.parts.map((x, j) => (j === i ? { ...x, type: e.target.value as PayType } : x)) })}
+                      className="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-2 text-sm text-slate-800"
+                    >
+                      {(Object.keys(PAY_LABEL) as PayType[]).filter((t) => t !== "OUTRO").map((t) => <option key={t} value={t}>{PAY_LABEL[t]}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-slate-500">
+                    Valor (R$)
+                    <input
+                      inputMode="numeric"
+                      value={p.amount}
+                      onChange={(e) => setSplit({ ...split, parts: split.parts.map((x, j) => (j === i ? { ...x, amount: mask(e.target.value) } : x)) })}
+                      className="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-2 text-sm text-slate-800"
+                      placeholder="0,00"
+                    />
+                  </label>
+                  <label className="text-xs text-slate-500">
+                    Parcelas
+                    <select
+                      disabled={p.type !== "CREDITO"}
+                      value={p.installments}
+                      onChange={(e) => setSplit({ ...split, parts: split.parts.map((x, j) => (j === i ? { ...x, installments: e.target.value } : x)) })}
+                      className="mt-0.5 w-full rounded-lg border border-slate-200 px-1 py-2 text-sm text-slate-800 disabled:bg-slate-50 disabled:text-slate-300"
+                    >
+                      {Array.from({ length: 21 }, (_, n) => n + 1).map((n) => <option key={n} value={n}>{n}x</option>)}
+                    </select>
+                  </label>
+                  <button
+                    title="Remover"
+                    disabled={split.parts.length <= 1}
+                    onClick={() => setSplit({ ...split, parts: split.parts.filter((_, j) => j !== i) })}
+                    className="mb-1 rounded p-1.5 text-red-500 hover:bg-red-50 disabled:opacity-30"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <div className="flex items-center justify-between">
+                <button
+                  disabled={split.parts.length >= 5}
+                  onClick={() => setSplit({ ...split, parts: [...split.parts, { type: "DINHEIRO", amount: rest > 0 ? money(rest) : "", installments: "1" }] })}
+                  className="text-sm font-medium text-sky-600 hover:underline disabled:opacity-40"
+                >
+                  + Adicionar forma
+                </button>
+                <span className={`text-sm font-semibold ${Math.abs(rest) <= 0.05 ? "text-emerald-600" : "text-amber-600"}`}>
+                  {Math.abs(rest) <= 0.05 ? "✓ Valores conferem" : rest > 0 ? `Faltam ${brl(rest)}` : `Passou ${brl(-rest)}`}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">A taxa da maquininha é calculada só sobre a parte paga no cartão.</p>
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => setSplit(null)}>Cancelar</Button>
+                <Button onClick={saveSplit} disabled={Math.abs(rest) > 0.05}>Salvar</Button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {payEdit && (
         <Modal open title={`Pagamento · ${payEdit.label}`} onClose={() => setPayEdit(null)}>

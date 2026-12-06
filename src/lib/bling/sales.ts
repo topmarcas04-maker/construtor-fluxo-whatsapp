@@ -6,7 +6,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { blingFetch } from "./client";
-import { cardFee, payTypeOf, type PayType } from "./fees";
+import { mainPart, partsFee, payTypeOf, type PayPart, type PayType } from "./fees";
 import { listMachines } from "@/lib/simulador/server";
 import type { CardMachine } from "@/lib/simulador/common";
 
@@ -14,32 +14,52 @@ interface Payment {
   method: string | null;
   type: PayType;
   installments: number;
+  parts: PayPart[];
 }
 
 const formCache = new Map<string, { name: string; tipo: number | null }>();
-async function paymentOf(accountId: string, parcelas: Record<string, unknown>[] | undefined): Promise<Payment> {
-  const list = parcelas || [];
-  if (!list.length) return { method: null, type: "OUTRO", installments: 1 };
-  const fid = Number((list[0].formaPagamento as { id?: number })?.id || 0);
-  let form = { name: "", tipo: null as number | null };
-  if (fid) {
-    const key = `${accountId}:${fid}`;
-    if (!formCache.has(key)) {
-      try {
-        await sleep(340);
-        const d = (await blingFetch(accountId, `/formas-pagamentos/${fid}`))?.data;
-        formCache.set(key, { name: String(d?.descricao || ""), tipo: d?.tipoPagamento != null ? Number(d.tipoPagamento) : null });
-      } catch {
-        formCache.set(key, { name: "", tipo: null });
-      }
+async function formOf(accountId: string, fid: number) {
+  if (!fid) return { name: "", tipo: null as number | null };
+  const key = `${accountId}:${fid}`;
+  if (!formCache.has(key)) {
+    try {
+      await sleep(340);
+      const d = (await blingFetch(accountId, `/formas-pagamentos/${fid}`))?.data;
+      formCache.set(key, { name: String(d?.descricao || ""), tipo: d?.tipoPagamento != null ? Number(d.tipoPagamento) : null });
+    } catch {
+      formCache.set(key, { name: "", tipo: null });
     }
-    form = formCache.get(key)!;
   }
-  const obs = list.map((p) => String(p.observacoes || "")).join(" ");
-  const m = obs.match(/(\d{1,2})\s*x/i);
-  const installments = list.length > 1 ? list.length : m ? Number(m[1]) : 1;
-  const type = payTypeOf(form.tipo, `${form.name} ${obs}`);
-  return { method: form.name || null, type, installments };
+  return formCache.get(key)!;
+}
+
+/** Lê as parcelas do Bling. Formas diferentes (ex.: Pix + cartão) viram partes separadas. */
+async function paymentOf(accountId: string, parcelas: Record<string, unknown>[] | undefined, total: number): Promise<Payment> {
+  const list = parcelas || [];
+  if (!list.length) return { method: null, type: "OUTRO", installments: 1, parts: [] };
+  const groups = new Map<number, { amount: number; count: number; obs: string }>();
+  for (const p of list) {
+    const fid = Number((p.formaPagamento as { id?: number })?.id || 0);
+    const g = groups.get(fid) || { amount: 0, count: 0, obs: "" };
+    g.amount += Number(p.valor || 0);
+    g.count += 1;
+    g.obs += " " + String(p.observacoes || "");
+    groups.set(fid, g);
+  }
+  const parts: PayPart[] = [];
+  const names: string[] = [];
+  for (const [fid, g] of groups) {
+    const form = await formOf(accountId, fid);
+    if (form.name) names.push(form.name);
+    const type = payTypeOf(form.tipo, `${form.name} ${g.obs}`);
+    const m = g.obs.match(/(\d{1,2})\s*x/i);
+    const installments = type === "CREDITO" ? (g.count > 1 ? g.count : m ? Number(m[1]) : 1) : 1;
+    parts.push({ type, amount: Math.round(g.amount * 100) / 100, installments });
+  }
+  // Ajusta para o total da venda quando há uma forma só
+  if (parts.length === 1 && total > 0) parts[0].amount = total;
+  const main = mainPart(parts)!;
+  return { method: names.join(" + ") || null, type: main.type, installments: main.installments, parts };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -59,12 +79,12 @@ async function saveSale(
   pay: Payment,
   machine: CardMachine | null
 ) {
-  const fee = cardFee(s.total, pay.type, pay.installments, machine);
+  const fee = partsFee(pay.parts.length ? pay.parts : [{ type: pay.type, amount: s.total, installments: pay.installments }], machine);
   const r = await db.execute(sql`
     INSERT INTO fin_sales (account_id, source, bling_id, number, sale_date, customer, total, has_nf, nf_id, status, synced_at,
-      payment_method, payment_type, installments, fee_machine_id, fee_amount)
+      payment_method, payment_type, installments, fee_machine_id, fee_amount, payments)
     VALUES (${accountId}, ${s.source}, ${s.blingId}, ${s.number}, ${s.date}, ${s.customer}, ${s.total}, ${s.hasNf}, ${s.nfId}, ${s.status}, now(),
-      ${pay.method}, ${pay.type}, ${pay.installments}, ${machine?.id ?? null}, ${fee})
+      ${pay.method}, ${pay.type}, ${pay.installments}, ${machine?.id ?? null}, ${fee}, ${JSON.stringify(pay.parts)}::jsonb)
     ON CONFLICT (account_id, source, bling_id) DO UPDATE SET number = EXCLUDED.number, sale_date = EXCLUDED.sale_date,
       customer = EXCLUDED.customer, total = EXCLUDED.total, has_nf = EXCLUDED.has_nf, nf_id = EXCLUDED.nf_id,
       status = EXCLUDED.status, synced_at = now(),
@@ -72,7 +92,8 @@ async function saveSale(
       payment_type = CASE WHEN fin_sales.fee_manual THEN fin_sales.payment_type ELSE EXCLUDED.payment_type END,
       installments = CASE WHEN fin_sales.fee_manual THEN fin_sales.installments ELSE EXCLUDED.installments END,
       fee_machine_id = CASE WHEN fin_sales.fee_manual THEN fin_sales.fee_machine_id ELSE EXCLUDED.fee_machine_id END,
-      fee_amount = CASE WHEN fin_sales.fee_manual THEN fin_sales.fee_amount ELSE EXCLUDED.fee_amount END
+      fee_amount = CASE WHEN fin_sales.fee_manual THEN fin_sales.fee_amount ELSE EXCLUDED.fee_amount END,
+      payments = CASE WHEN fin_sales.fee_manual THEN fin_sales.payments ELSE EXCLUDED.payments END
     RETURNING id`);
   const id = (r.rows[0] as { id: string }).id;
   await db.execute(sql`DELETE FROM fin_sale_items WHERE sale_id = ${id}`);
@@ -140,7 +161,7 @@ export async function syncSales(accountId: string, from: string, to: string) {
         status: sit?.valor === 1 ? "Atendido" : "Em aberto",
       },
       items,
-      await paymentOf(accountId, full.parcelas),
+      await paymentOf(accountId, full.parcelas, Number(full.total || 0)),
       machine
     );
     seenOrders.push(oid);
@@ -185,7 +206,7 @@ export async function syncSales(accountId: string, from: string, to: string) {
         status: "NF sem pedido",
       },
       items,
-      await paymentOf(accountId, full.parcelas),
+      await paymentOf(accountId, full.parcelas, Number(full.valorNota ?? itemsTotal)),
       machine
     );
     count++;

@@ -34,3 +34,36 @@ export function cardFee(total: number, type: PayType, installments: number, mach
   }
   return rate ? Math.round(total * rate) / 100 : 0;
 }
+
+export interface PayPart {
+  type: PayType;
+  amount: number;
+  installments: number;
+}
+
+/** Normaliza as partes de um pagamento dividido (ex.: Pix + cartão). */
+export function cleanParts(raw: unknown, total: number): { error: string } | { parts: PayPart[] } {
+  if (!Array.isArray(raw) || !raw.length) return { error: "Informe ao menos uma forma de pagamento" };
+  if (raw.length > 5) return { error: "No máximo 5 formas de pagamento" };
+  const parts: PayPart[] = [];
+  for (const r of raw as Record<string, unknown>[]) {
+    const type = String(r.type) as PayType;
+    if (!(type in PAY_LABEL)) return { error: "Forma de pagamento inválida" };
+    const amount = Math.round(Number(r.amount) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) return { error: "Valor de pagamento inválido" };
+    const installments = type === "CREDITO" ? Math.min(24, Math.max(1, Math.round(Number(r.installments) || 1))) : 1;
+    parts.push({ type, amount, installments });
+  }
+  const sum = parts.reduce((a, b) => a + b.amount, 0);
+  if (Math.abs(sum - total) > 0.05) return { error: `A soma dos pagamentos (R$ ${sum.toFixed(2).replace(".", ",")}) precisa ser igual ao valor da venda (R$ ${total.toFixed(2).replace(".", ",")})` };
+  return { parts };
+}
+
+/** Forma principal (maior valor) para filtros e resumo */
+export function mainPart(parts: PayPart[]): PayPart | null {
+  return parts.length ? [...parts].sort((a, b) => b.amount - a.amount)[0] : null;
+}
+
+export function partsFee(parts: PayPart[], machine: CardMachine | null | undefined) {
+  return Math.round(parts.reduce((a, p) => a + cardFee(p.amount, p.type, p.installments, machine), 0) * 100) / 100;
+}
