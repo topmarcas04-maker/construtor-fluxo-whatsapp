@@ -5,6 +5,7 @@ import { AlertTriangle, Link2, Pencil, RefreshCw, RotateCcw } from "lucide-react
 import { Page, PageHeader, Button, Modal, ErrorNote, EmptyState, Card, Badge } from "@/components/ui";
 import { FinanceDashboard, PRESETS, range, type Preset } from "./FinanceDashboard";
 import { FinanceExpenses } from "./FinanceExpenses";
+import { FinanceCalculator } from "./FinanceCalculator";
 
 interface Product {
   id: string;
@@ -59,7 +60,7 @@ export function FinanceiroScreen() {
   const [value, setValue] = useState("");
   const [push, setPush] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [view, setView] = useState<"dashboard" | "custos" | "despesas">("dashboard");
+  const [view, setView] = useState<"dashboard" | "custos" | "despesas" | "calculadora">("dashboard");
   const [period, setPeriod] = useState<Preset | "todos">("todos");
   const [pRange, setPRange] = useState<[string, string] | null>(null);
   const [pCustom, setPCustom] = useState<[string, string]>(range("mes"));
@@ -183,6 +184,7 @@ export function FinanceiroScreen() {
             ["dashboard", "Dashboard de lucro"],
             ["custos", `Custos dos produtos${problems ? ` (${problems} com problema)` : ""}`],
             ["despesas", "Outros custos"],
+            ["calculadora", "Calculadora ML / Shopee"],
           ] as const
         ).map(([k, l]) => (
           <button
@@ -199,6 +201,8 @@ export function FinanceiroScreen() {
         <FinanceDashboard connected={Boolean(data.connection)} />
       ) : view === "despesas" ? (
         <FinanceExpenses />
+      ) : view === "calculadora" ? (
+        <FinanceCalculator />
 
       ) : data.products.length === 0 ? (
         <EmptyState title="Nenhum produto ainda" text={data.connection ? "Clique em \"Puxar custos do Bling\"." : "Conecte o Bling primeiro."} />
